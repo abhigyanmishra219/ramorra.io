@@ -15,7 +15,8 @@ import {
 export async function GET(request: NextRequest) {
   await connection();
 
-  const searchParams = request.nextUrl.searchParams;
+  const searchParams =
+    request.nextUrl?.searchParams ?? new URL(request.url).searchParams;
 
   try {
     const result = verifyWebhookChallenge({

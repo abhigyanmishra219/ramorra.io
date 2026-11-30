@@ -39,12 +39,22 @@ describe("WhatsApp Webhook Verification & Event Processing", () => {
   });
 
   it("8. verifies valid hub.verify_token and rejects invalid verification tokens", async () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
     const validReq = new NextRequest(
       `http://localhost:3000/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=${TEST_VERIFY_TOKEN}&hub.challenge=challenge_xyz`
     );
     const validRes = await webhookGet(validReq);
     expect(validRes.status).toBe(200);
     expect(await validRes.text()).toBe("challenge_xyz");
+
+    const trimmedValidReq = new NextRequest(
+      `http://localhost:3000/api/whatsapp/webhook?hub.mode=%20subscribe%20&hub.verify_token=%20${TEST_VERIFY_TOKEN}%20&hub.challenge=challenge_trimmed`
+    );
+    const trimmedValidRes = await webhookGet(trimmedValidReq);
+    expect(trimmedValidRes.status).toBe(200);
+    expect(await trimmedValidRes.text()).toBe("challenge_trimmed");
 
     const badTokenReq = new NextRequest(
       "http://localhost:3000/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=challenge_xyz"
@@ -58,11 +68,26 @@ describe("WhatsApp Webhook Verification & Event Processing", () => {
     const badModeRes = await webhookGet(badModeReq);
     expect(badModeRes.status).toBe(403);
 
+    const badTokenNoChallengeReq = new NextRequest(
+      "http://localhost:3000/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong_token"
+    );
+    const badTokenNoChallengeRes = await webhookGet(badTokenNoChallengeReq);
+    expect(badTokenNoChallengeRes.status).toBe(403);
+
     const missingParamsReq = new NextRequest(
       "http://localhost:3000/api/whatsapp/webhook?hub.mode=subscribe"
     );
     const missingParamsRes = await webhookGet(missingParamsReq);
     expect(missingParamsRes.status).toBe(400);
+
+    const allLogs = [...infoSpy.mock.calls, ...warnSpy.mock.calls]
+      .map((call) => String(call[0]))
+      .join("\n");
+    expect(allLogs).toContain('"envVarPresent":true');
+    expect(allLogs).toContain('"verifyMatch":true');
+    expect(allLogs).toContain('"verifyMatch":false');
+    expect(allLogs).not.toContain(TEST_VERIFY_TOKEN);
+    expect(allLogs).not.toContain("wrong_token");
   });
 
   it("9. rejects POST webhook requests with missing, malformed, or invalid X-Hub-Signature-256", async () => {
