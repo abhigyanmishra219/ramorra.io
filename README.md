@@ -1,184 +1,299 @@
-# WhatsApp Cloud API Integration — Ramorra Technical Assignment
+#  WhatsApp Cloud API Integration
 
-A full-stack Next.js (App Router + TypeScript + Tailwind CSS) application integrating the official **Meta WhatsApp Business Platform (Cloud API)** for outbound text messaging, template messaging, live account diagnostics, and cryptographically verified incoming webhook handling.
+A full-stack WhatsApp messaging application built using **Next.js, TypeScript, MongoDB Atlas and Meta's official WhatsApp Business Platform (Cloud API)**.
 
----
+This project demonstrates WABA configuration, outbound WhatsApp messaging, incoming message processing, secure webhook verification, persistent message storage and a real-time messaging dashboard.
 
-## Table of Contents
-
-- [Project Overview](#project-overview)
-- [Features](#features)
-- [Technology Stack & Open-Source Tools](#technology-stack--open-source-tools)
-- [Project Architecture](#project-architecture)
-- [How the Integration Works](#how-the-integration-works)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-- [Environment Variables](#environment-variables)
-- [Meta Developer Setup](#meta-developer-setup)
-- [Running Locally](#running-locally)
-- [API Endpoint Documentation](#api-endpoint-documentation)
-- [Webhook Configuration & Local Tunneling](#webhook-configuration--local-tunneling)
-- [Testing Instructions](#testing-instructions)
-- [Security Considerations](#security-considerations)
-- [Completed vs. Pending Features](#completed-vs-pending-features)
+Developed as part of the WhatsApp API Developer technical assignment for Ramorra.
 
 ---
 
-## Project Overview
+## 1. Project Overview
 
-This project implements a modular, production-oriented foundation for Meta's WhatsApp Cloud API (`https://graph.facebook.com/{version}/{phone-number-id}/messages`) using **Next.js App Router** Route Handlers and a responsive SaaS dashboard. All Meta credentials remain strictly on the server, every API input is validated before making external calls, and webhook payloads are verified using HMAC-SHA256 signatures before parsing.
+Ramorra integrates Meta's official WhatsApp Cloud API into a Next.js application.
 
----
+The application allows users to:
 
-## Features
+- Send WhatsApp text messages.
+- Send approved WhatsApp template messages.
+- Receive incoming WhatsApp messages through Meta webhooks.
+- Verify webhook requests using HMAC-SHA256.
+- Store incoming and outgoing messages in MongoDB Atlas.
+- Maintain persistent message history.
+- Track message delivery and read statuses.
+- View messaging activity through a responsive dashboard.
 
-- **Modern SaaS Dashboard** (`Overview`, `Send Message`, `Template Message`, `Message History`, `Webhooks`, `Settings`) built with Tailwind CSS v4 and reusable TypeScript React components.
-- **Live Account & Connection Diagnostics**: Queries Meta Graph API server-side (`GET /api/whatsapp/status`) to display real connectivity status, verified business name, display phone number, and quality rating without exposing access tokens.
-- **Text Messaging (`POST /api/whatsapp/send`)**: E.164 phone normalization/validation, character limits (`<= 4096`), duplicate-submission lock, loading indicators, and real Meta `messageId` (`wamid`) feedback.
-- **Template Messaging (`POST /api/whatsapp/template`)**: Supports Meta sample template (`hello_world` · `en_US`) and custom templates with dynamic `header` (text/image/document/video), `body` (`{{1}}`, `{{2}}`, ...), and `button` (`url` / `quick_reply`) components, plus a live Meta JSON payload preview.
-- **Authenticated Webhooks (`GET` & `POST /api/whatsapp/webhook`)**:
-  - `GET` subscription handshake (`hub.mode`, `hub.verify_token`, `hub.challenge`) using timing-safe comparison.
-  - `POST` raw-byte `X-Hub-Signature-256` HMAC-SHA256 verification using `META_APP_SECRET`.
-  - Extracts incoming message metadata (`from`, `messageId`, `type`, `text`, `timestamp`), handles unsupported types gracefully, records delivery status updates (`sent`, `delivered`, `read`, `failed`), and suppresses duplicate deliveries in-memory.
-- **Automated Tests & Postman Collection**: Vitest test suite (`__tests__/`) and importable Postman collection (`postman/`).
+Only Meta's official WhatsApp Business Platform API is used. No unofficial WhatsApp automation or reverse-engineered solutions are involved.
 
----
+## 2. Features
 
-## Technology Stack & Open-Source Tools
+### WhatsApp Cloud API Integration
+- Official Meta Graph API integration.
+- Meta Developer application and WABA configuration.
+- Test phone number configuration.
+- Secure server-side API credentials.
+- Outbound text messaging.
+- Approved WhatsApp template messaging.
+- API response and message ID handling.
 
-| Layer | Technology / Tool |
-| --- | --- |
-| Framework | Next.js `16.4.6` (App Router, Turbopack, Cache Components) |
-| Language | TypeScript `^5` (`strict: true`) |
-| UI & Styling | React `19.3.0`, Tailwind CSS `v4` |
-| Linting | ESLint `^9`, `eslint-config-next` |
-| Unit / Integration Testing | Vitest `^3.2.7`, `@vitejs/plugin-react`, `vite-tsconfig-paths` |
-| API Testing | Postman Collection v2.1 (`postman/whatsapp-cloud-api.postman_collection.json`) |
-| Local HTTPS Tunnel (Docs) | `ngrok` (for testing Meta webhooks locally) |
+### Incoming Webhook Integration
+- Meta webhook subscription verification.
+- GET webhook challenge verification.
+- POST webhook event processing.
+- HMAC-SHA256 signature validation.
+- Incoming text message extraction.
+- Message type and sender identification.
+- Delivery, read and failure status processing.
+- Duplicate webhook event handling.
 
----
+### MongoDB Message Persistence
+- MongoDB Atlas integration.
+- Persistent incoming and outgoing message history.
+- Unique WhatsApp message ID (`wamid`) handling.
+- Duplicate message prevention.
+- Message direction tracking.
+- Message timestamps and delivery status.
+- Persistent history across page refreshes and serverless invocations.
 
-## Project Architecture
+### Dashboard
+- Overview dashboard.
+- Send Message interface.
+- Template Message interface.
+- Message History.
+- Webhook activity.
+- WhatsApp account settings.
+- Incoming and outgoing message identification.
+- Loading, empty and error states.
+
+## 3. Technology Stack and Open-Source Tools
+
+| Category | Technology |
+|---|---|
+| Frontend | React 19 |
+| Framework | Next.js 16 App Router |
+| Language | TypeScript |
+| Styling | Tailwind CSS v4 |
+| Backend | Next.js Route Handlers |
+| Database | MongoDB Atlas |
+| API | Meta WhatsApp Cloud API |
+| HTTP | Fetch API |
+| Testing | Vitest |
+| Code Quality | ESLint |
+| API Testing | Postman |
+| Deployment | Vercel |
+| Local Webhook Testing | ngrok |
+
+### Open-source tools used
+
+- **Next.js:** Full-stack application framework.
+- **TypeScript:** Type-safe application development.
+- **MongoDB Node.js Driver / Mongoose:** Database connectivity and message persistence, depending on the implementation used.
+- **Vitest:** Automated testing.
+- **ESLint:** Code quality and linting.
+- **Postman:** API request testing.
+- **ngrok:** HTTPS tunnelling for local webhook testing.
+
+## 4. System Architecture
+
+The application uses the following architecture:
 
 ```text
-whatsapp-api/
-├── __tests__/
-│   ├── security-hygiene.test.ts      # Secret redaction, client-bundle isolation, .gitignore checks
-│   ├── send-api.test.ts              # Text & template route validation, auth, and error handling tests
-│   └── webhook-api.test.ts           # Webhook verification, HMAC signatures, dedup, and status tests
-├── app/
-│   ├── api/
-│   │   ├── health/route.ts           # GET /api/health — non-secret env readiness check
-│   │   └── whatsapp/
-│   │       ├── _route-error.ts       # Shared error mapper & secret scrubber
-│   │       ├── send/route.ts         # POST /api/whatsapp/send — outbound text messages
-│   │       ├── status/route.ts       # GET /api/whatsapp/status — live Meta account diagnostics
-│   │       ├── template/route.ts     # POST /api/whatsapp/template — outbound template messages
-│   │       └── webhook/route.ts      # GET/POST /api/whatsapp/webhook — Meta webhook endpoints
-│   ├── globals.css
-│   ├── layout.tsx
-│   └── page.tsx                      # Server-loaded dashboard entry point
-├── components/
-│   ├── dashboard/                    # Sidebar, Overview, Composers, History, Webhooks, Settings
-│   ├── layout/PageShell.tsx
-│   ├── ui/                           # Card, StatusBadge
-│   └── index.ts
-├── postman/
-│   └── whatsapp-cloud-api.postman_collection.json
-├── services/
-│   └── whatsapp/
-│       ├── client.ts                 # Meta Cloud API client (text, template, account status)
-│       └── index.ts
-├── types/
-│   ├── api.ts                        # Standard API response envelopes
-│   ├── whatsapp.ts                   # Official Meta Cloud API & webhook TypeScript interfaces
-│   └── index.ts
-├── utils/
-│   ├── api-response.ts               # JSON response helpers
-│   ├── env.ts                        # Server-only environment config & browser guard
-│   ├── logger.ts                     # Structured logger with key & secret-value redaction
-│   ├── validation.ts                 # Shared E.164, text, and template payload validation
-│   └── index.ts
-├── webhooks/
-│   └── whatsapp/
-│       ├── deduplication.ts          # Bounded TTL in-memory idempotency store
-│       ├── handler.ts                # Incoming message & status processor
-│       ├── signature.ts              # Timing-safe X-Hub-Signature-256 verifier
-│       ├── verify.ts                 # Timing-safe hub.verify_token challenge verifier
-│       └── index.ts
-├── .env.example                      # Safe placeholder environment template
-├── .gitignore                        # Ignores .env* while allowing !.env.example
-├── vitest.config.mts
-└── package.json
+                 PERSONAL WHATSAPP
+                         |
+                         |
+                  META CLOUD API
+                         |
+             +-----------+-----------+
+             |                       |
+             v                       v
+       OUTGOING API             INCOMING WEBHOOK
+             |                       |
+             v                       v
+       NEXT.JS BACKEND          SIGNATURE VALIDATION
+             |                       |
+             v                       v
+       META API REQUEST          MESSAGE PROCESSING
+             |                       |
+             v                       v
+       MESSAGE RESPONSE         MONGODB ATLAS
+             |                       |
+             v                       v
+       MESSAGE STATUS           HISTORY API
+             |                       |
+             +-----------+-----------+
+                         |
+                         v
+                 RAMORRA DASHBOARD
+                         |
+                         v
+                  MESSAGE HISTORY
 ```
 
----
+## 5. How the Integration Works
 
-## How the Integration Works
+### 5.1 Outgoing Messages
 
-1. **Outbound Messaging (`Send Message` / `Template Message`)**:
-   - The browser submits validated JSON to `/api/whatsapp/send` or `/api/whatsapp/template`.
-   - Next.js Route Handlers validate the request body with `utils/validation.ts`, load server-only credentials via `utils/env.ts`, and invoke `services/whatsapp/client.ts`.
-   - The service dispatches an HTTPS `POST` request to `https://graph.facebook.com/{WHATSAPP_API_VERSION}/{WHATSAPP_PHONE_NUMBER_ID}/messages` with an `Authorization: Bearer <WHATSAPP_TOKEN>` header.
-   - Meta's response (`messageId` / `messageStatus`, or Graph API error `code`, `details`, `fbtrace_id`) is mapped into a clean JSON envelope and returned to the UI.
-2. **Account Status Diagnostics (`Overview` / `Settings`)**:
-   - Server rendering and `GET /api/whatsapp/status` call `GET https://graph.facebook.com/{WHATSAPP_API_VERSION}/{WHATSAPP_PHONE_NUMBER_ID}?fields=id,display_phone_number,verified_name,quality_rating` on the server and return only non-secret account metadata and boolean env flags.
-3. **Inbound Webhooks (`GET` & `POST /api/whatsapp/webhook`)**:
-   - `GET` validates `hub.mode === "subscribe"` and compares `hub.verify_token` against `WEBHOOK_VERIFY_TOKEN` using `crypto.timingSafeEqual`, returning the raw `hub.challenge` string on success.
-   - `POST` reads the unparsed raw request bytes via `request.arrayBuffer()`, verifies `X-Hub-Signature-256` against `META_APP_SECRET` using `crypto.timingSafeEqual`, parses the Meta webhook envelope, deduplicates by `wamid` / status key, and processes text messages, unsupported message types, and status callbacks (`sent`, `delivered`, `read`, `failed`).
+1. The user enters a recipient phone number and message.
+2. The frontend sends a request to the Next.js backend.
+3. The backend validates the recipient and message.
+4. The WhatsApp service sends an authenticated HTTPS request to Meta Graph API.
+5. Meta returns a WhatsApp message ID (`wamid`).
+6. The application records the outgoing message in MongoDB.
+7. Subsequent webhook status events update the corresponding message record.
 
----
+### 5.2 Incoming Messages
 
-## Prerequisites
+1. A user sends a WhatsApp message to the configured Meta test number.
+2. Meta sends an event to the configured webhook URL.
+3. The backend verifies the `X-Hub-Signature-256` header.
+4. The webhook handler extracts the message ID, sender, message type, text and timestamp.
+5. The message is stored in MongoDB Atlas.
+6. Duplicate webhook deliveries are handled using the unique WhatsApp message ID.
+7. The dashboard retrieves the stored message through the history API.
+8. The incoming message appears in Message History.
 
-- **Node.js** `20+` (verified on `v22.14.0`)
-- **npm** `10+`
-- A **Meta Developer Account** with a Meta App and **WhatsApp** product enabled (test WABA + test phone number)
-- Optional for live webhook testing: **ngrok** (or another HTTPS tunnel) and **Postman**
+### 5.3 Delivery Status Updates
 
----
+Meta can send webhook status events such as:
 
-## Installation
+- Sent
+- Delivered
+- Read
+- Failed
+
+The application processes these events separately and updates the corresponding message record using its WhatsApp message ID.
+
+## 6. Prerequisites
+
+Before running the project, install:
+
+- Node.js 20 or later.
+- npm 10 or later.
+- Git.
+- MongoDB Atlas account.
+- Meta Developer account.
+- Meta application with WhatsApp product enabled.
+- Meta WhatsApp test number.
+- Postman (optional).
+- ngrok (optional for local webhook testing).
+
+## 7. Installation
+
+Clone the repository:
 
 ```bash
-git clone <your-repository-url>
+git clone <YOUR_GITHUB_REPOSITORY_URL>
+```
+
+Navigate into the project:
+
+```bash
 cd whatsapp-api
+```
+
+Install dependencies:
+
+```bash
 npm install
 ```
 
----
-
-## Environment Variables
-
-Copy `.env.example` to `.env.local` and fill in your credentials:
+Create the environment file:
 
 ```bash
 cp .env.example .env.local
 ```
 
-| Variable | Required For | Description |
-| --- | --- | --- |
-| `WHATSAPP_TOKEN` | Outbound messaging & status | Meta temporary or System User Cloud API access token |
-| `WHATSAPP_PHONE_NUMBER_ID` | Outbound messaging & status | Numeric Phone Number ID from **WhatsApp > API Setup** |
-| `WHATSAPP_API_VERSION` | Outbound messaging & status | Meta Graph API version (e.g., `v21.0` or `v26.0`) |
-| `WEBHOOK_VERIFY_TOKEN` | `GET /api/whatsapp/webhook` | Custom secret string entered in Meta Webhook settings |
-| `META_APP_SECRET` | `POST /api/whatsapp/webhook` | App Secret from **App Settings > Basic** for HMAC-SHA256 verification |
+Configure the required environment variables.
 
-> `.env.local` is ignored by Git (`.gitignore` rule `.env*` with `!.env.example`). Never prefix any credential with `NEXT_PUBLIC_`.
+## 8. Environment Variables
 
----
+Create a `.env.local` file in the project root.
 
-## Meta Developer Setup
+```env
+# WhatsApp Cloud API
+WHATSAPP_TOKEN=your_meta_access_token
+WHATSAPP_PHONE_NUMBER_ID=your_phone_number_id
+WHATSAPP_API_VERSION=v26.0
 
-1. Create an app at [developers.facebook.com](https://developers.facebook.com/) (Business type) and add the **WhatsApp** product.
-2. Open **WhatsApp > API Setup** to locate your **Temporary access token** (or generate a permanent System User token in Business Settings) and your **Phone Number ID**.
-3. Under **To** (recipient phone number list), add and verify your test recipient mobile numbers (for example `+91XXXXXXXXXX`) so Meta's test number is permitted to message them.
-4. Open **App Settings > Basic** to copy your **App Secret** into `META_APP_SECRET`.
-5. Configure **WhatsApp > Configuration > Webhook** after starting your local tunnel (see [Webhook Configuration & Local Tunneling](#webhook-configuration--local-tunneling)).
+# Webhook Configuration
+WEBHOOK_VERIFY_TOKEN=your_custom_verify_token
+META_APP_SECRET=your_meta_app_secret
 
----
+# MongoDB Atlas
+MONGODB_URI=your_mongodb_connection_string
+```
 
-## Running Locally
+### Environment Variable Description
+
+| Variable | Purpose |
+|---|---|
+| `WHATSAPP_TOKEN` | Meta WhatsApp Cloud API access token |
+| `WHATSAPP_PHONE_NUMBER_ID` | Configured WhatsApp phone number ID |
+| `WHATSAPP_API_VERSION` | Meta Graph API version |
+| `WEBHOOK_VERIFY_TOKEN` | Custom webhook verification token |
+| `META_APP_SECRET` | Used for webhook HMAC signature validation |
+| `MONGODB_URI` | MongoDB Atlas connection string |
+
+**Security:** Never commit `.env.local` or expose credentials in frontend code, screenshots, logs or public repositories.
+
+## 9. MongoDB Atlas Configuration
+
+1. Create or select a MongoDB Atlas cluster.
+2. Create a database user.
+3. Configure secure network access for your application.
+4. Copy the MongoDB connection string.
+5. Add the connection string to `MONGODB_URI`.
+6. Configure the same environment variable in Vercel.
+
+### Message Collection
+
+The application uses a WhatsApp message collection to retain message history.
+
+| Field | Description |
+|---|---|
+| `messageId` | Unique WhatsApp message ID (`wamid`) |
+| `from` | Sender phone number |
+| `to` | Recipient/business phone number |
+| `direction` | Incoming or outgoing |
+| `type` | Message type |
+| `text` | Message text, when applicable |
+| `timestamp` | WhatsApp message timestamp |
+| `status` | Message delivery status |
+| `createdAt` | Database creation timestamp |
+| `updatedAt` | Last update timestamp |
+
+A unique index on `messageId` prevents duplicate message records.
+
+## 10. Meta Developer Setup
+
+1. Visit https://developers.facebook.com/.
+2. Create a Meta Developer application.
+3. Add the WhatsApp product.
+4. Configure the WhatsApp Business Account.
+5. Obtain the Phone Number ID and access token.
+6. Add and verify the recipient number for test messaging.
+7. Configure the webhook callback URL.
+8. Subscribe to the `messages` webhook field.
+9. Subscribe the application to the relevant WhatsApp Business Account.
+10. Verify the webhook configuration.
+
+### Webhook Callback URL
+
+For local testing:
+
+```text
+https://YOUR_NGROK_DOMAIN/api/whatsapp/webhook
+```
+
+For production:
+
+```text
+https://YOUR_VERCEL_DOMAIN/api/whatsapp/webhook
+```
+
+The configured webhook verification token must match `WEBHOOK_VERIFY_TOKEN`.
+
+## 11. Running the Application
 
 Start the development server:
 
@@ -186,286 +301,199 @@ Start the development server:
 npm run dev
 ```
 
-Or build and run the production server:
+Open:
+
+```text
+http://localhost:3000
+```
+
+For production testing:
 
 ```bash
 npm run build
 npm run start
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to use the dashboard.
+## 12. API Endpoint Documentation
 
----
+### Health Check
 
-## API Endpoint Documentation
+`GET /api/health`
 
-### `GET /api/health`
+Checks application health and non-sensitive environment configuration status.
 
-Returns application health and non-sensitive boolean environment readiness flags.
+### WhatsApp Account Status
 
-**Response (`200 OK`)**:
+`GET /api/whatsapp/status`
 
-```json
-{
-  "success": true,
-  "data": {
-    "status": "ok",
-    "service": "ramorra-whatsapp-api",
-    "environment": {
-      "whatsappToken": true,
-      "phoneNumberId": true,
-      "apiVersion": true,
-      "webhookVerifyToken": true,
-      "metaAppSecret": true,
-      "allConfigured": true
-    }
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
-}
-```
+Checks Meta Graph API connectivity and retrieves non-secret phone number information.
 
----
+### Send Text Message
 
-### `GET /api/whatsapp/status`
+`POST /api/whatsapp/send`
 
-Checks live connectivity against Meta's Graph API phone number endpoint and returns non-secret metadata.
-
-**Response (`200 OK`)**:
+Example request:
 
 ```json
 {
-  "success": true,
-  "data": {
-    "account": {
-      "connectionState": "connected",
-      "apiVersion": "v21.0",
-      "phoneNumberId": "123456789012345",
-      "displayPhoneNumber": "+1 555-010-0000",
-      "verifiedName": "Test Number",
-      "qualityRating": "GREEN"
-    },
-    "environment": {
-      "whatsappToken": true,
-      "phoneNumberId": true,
-      "apiVersion": true,
-      "webhookVerifyToken": true,
-      "metaAppSecret": true,
-      "allConfigured": true
-    }
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
+  "to": "+919XXXXXXXXX",
+  "message": "Hello from Ramorra WhatsApp Integration!"
 }
 ```
 
----
+The endpoint validates the input and sends a text message through Meta Cloud API.
 
-### `POST /api/whatsapp/send`
+### Send Template Message
 
-Sends a text message via Meta WhatsApp Cloud API.
+`POST /api/whatsapp/template`
 
-**Request**:
-
-```bash
-curl -X POST http://localhost:3000/api/whatsapp/send \
-  -H "Content-Type: application/json" \
-  -d '{
-    "to": "+15551234567",
-    "message": "Hello from Next.js WhatsApp Cloud API!"
-  }'
-```
-
-**Success Response (`200 OK`)**:
+Example request:
 
 ```json
 {
-  "success": true,
-  "data": {
-    "messagingProduct": "whatsapp",
-    "recipientWaId": "15551234567",
-    "messageId": "wamid.HBgLMT..."
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
+  "to": "+919XXXXXXXXX",
+  "templateName": "hello_world",
+  "languageCode": "en_US"
 }
 ```
 
-**Validation Error (`400 Bad Request`)**:
+### Retrieve Message History
 
-```json
-{
-  "success": false,
-  "error": {
-    "code": "INVALID_RECIPIENT",
-    "message": "Field 'to' must be an international E.164 phone number (7 to 15 digits, optional leading '+')."
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
-}
+`GET /api/whatsapp/history`
+
+Retrieves persisted WhatsApp message history from MongoDB.
+
+Supports pagination and newest-first ordering.
+
+Example:
+
+```text
+/api/whatsapp/history?page=1&limit=20
 ```
 
----
+The response contains the stored message records and pagination information.
 
-### `POST /api/whatsapp/template`
+### Webhook Verification
 
-Sends an approved Meta WhatsApp template message (with optional `components` for `header`, `body`, and `button` parameters).
+`GET /api/whatsapp/webhook`
 
-**Request**:
+Handles Meta's webhook subscription verification challenge.
 
-```bash
-curl -X POST http://localhost:3000/api/whatsapp/template \
-  -H "Content-Type: application/json" \
-  -d '{
-    "to": "+15551234567",
-    "templateName": "hello_world",
-    "languageCode": "en_US"
-  }'
-```
+A valid verification request returns the supplied challenge as plain text.
 
-**Success Response (`200 OK`)**:
+### Incoming Webhook Events
 
-```json
-{
-  "success": true,
-  "data": {
-    "messagingProduct": "whatsapp",
-    "recipientWaId": "15551234567",
-    "messageId": "wamid.HBgLMT...",
-    "messageStatus": "accepted"
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
-}
-```
+`POST /api/whatsapp/webhook`
 
-**Template Not Found (`404 Not Found`)**:
+Receives and processes incoming WhatsApp messages and message status updates.
 
-```json
-{
-  "success": false,
-  "error": {
-    "code": "WHATSAPP_API_ERROR",
-    "message": "(#132001) Template name does not exist in the translation",
-    "details": {
-      "metaCode": 132001,
-      "metaType": "OAuthException",
-      "details": "template name (example_missing) does not exist in en_US",
-      "fbtraceId": "A8dnFrO..."
-    }
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
-}
-```
+The request signature is validated before the payload is processed.
 
----
+## 13. Testing Instructions
 
-### `GET /api/whatsapp/webhook`
+### Automated Testing
 
-Handles Meta's webhook ownership verification challenge.
-
-**Request**:
-
-```bash
-curl "http://localhost:3000/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=your_webhook_verify_token_here&hub.challenge=123456"
-```
-
-- **Valid (`200 OK`)**: Plain text body `123456`
-- **Invalid token or mode (`403 Forbidden`)**: JSON error `{ "success": false, "error": { "code": "WEBHOOK_VERIFICATION_FAILED", ... } }`
-
----
-
-### `POST /api/whatsapp/webhook`
-
-Receives incoming messages and delivery status updates signed with `X-Hub-Signature-256`.
-
-- **Invalid/missing signature (`401 Unauthorized`)**: JSON error `INVALID_WEBHOOK_SIGNATURE`
-- **Valid signed payload (`200 OK`)**:
-
-```json
-{
-  "success": true,
-  "data": {
-    "received": true,
-    "object": "whatsapp_business_account",
-    "processedMessages": [
-      {
-        "messageId": "wamid.in.example",
-        "from": "15551234567",
-        "senderName": "Jane Doe",
-        "type": "text",
-        "text": "Hello",
-        "timestamp": "1710000000",
-        "timestampIso": "2024-03-09T16:00:00.000Z",
-        "supported": true
-      }
-    ],
-    "duplicateMessageIds": [],
-    "unsupportedMessageCount": 0,
-    "statusUpdatesCount": 0
-  },
-  "timestamp": "2026-11-30T15:30:00.000Z"
-}
-```
-
----
-
-## Webhook Configuration & Local Tunneling
-
-1. Start the app locally (`npm run dev`).
-2. Expose port `3000` over HTTPS using `ngrok`:
-   ```bash
-   ngrok http 3000
-   ```
-3. In the Meta App Dashboard, navigate to **WhatsApp > Configuration > Webhook > Edit**:
-   - **Callback URL**: `https://<your-ngrok-domain>/api/whatsapp/webhook`
-   - **Verify token**: Exact value of `WEBHOOK_VERIFY_TOKEN` in `.env.local`
-4. Click **Verify and save**, then click **Manage** on **Webhook fields** and subscribe to **`messages`**.
-
----
-
-## Testing Instructions
-
-### Automated Tests (Vitest)
+Run:
 
 ```bash
 npm test
 ```
 
-Runs `__tests__/send-api.test.ts`, `__tests__/webhook-api.test.ts`, and `__tests__/security-hygiene.test.ts` covering validation, mocked Meta responses/errors, webhook token & HMAC signature checks, duplicate suppression, and credential hygiene.
-
-### Typecheck, Lint, and Production Build
+### Linting
 
 ```bash
 npm run lint
+```
+
+### TypeScript Validation
+
+```bash
 npx tsc --noEmit
+```
+
+### Production Build
+
+```bash
 npm run build
 ```
 
-### Postman Collection
+### Manual API Testing
 
-Import `postman/whatsapp-cloud-api.postman_collection.json` into Postman, update `recipientPhone` and `webhookVerifyToken` collection variables, and execute requests against `http://localhost:3000`.
+Use Postman to test:
+
+1. WhatsApp account status.
+2. Outgoing text messages.
+3. Template messages.
+4. Webhook verification.
+5. Incoming webhook events.
+6. Message history retrieval.
+
+### End-to-End Messaging Verification
+
+The complete integration can be verified through this process:
+
+1. Send a WhatsApp message from the application to a test recipient.
+2. Confirm that the recipient receives the message.
+3. Send a reply from the personal WhatsApp number to the Meta test number.
+4. Verify that Meta delivers the webhook event.
+5. Confirm that the incoming message is saved in MongoDB.
+6. Open the Ramorra dashboard and check Message History.
+7. Refresh the page and confirm the message remains available.
+8. Verify the message ID and status update handling.
+
+## 14. Security Considerations
+
+- All Meta credentials are stored in server-side environment variables.
+- No access tokens are exposed to the frontend.
+- Webhook verification uses a dedicated verification token.
+- Incoming webhook signatures are validated using HMAC-SHA256.
+- Timing-safe comparison is used for security-sensitive token checks.
+- MongoDB connection credentials are kept server-side.
+- Duplicate message events are handled using unique WhatsApp message IDs.
+- Sensitive credentials are excluded from Git commits.
+- Structured logs avoid exposing access tokens, App Secrets and message contents.
+
+## 15. Deployment
+
+The application is deployed using Vercel.
+
+Deployment steps:
+
+1. Push the source code to GitHub.
+2. Import the repository into Vercel.
+3. Configure all required Production environment variables.
+4. Deploy the application.
+5. Configure the production webhook callback URL in Meta Developer Dashboard.
+6. Verify the webhook subscription.
+7. Test outgoing and incoming WhatsApp messages.
+8. Confirm MongoDB persistence and dashboard message history.
+
+## 16. Project Deliverables
+
+The project submission includes:
+
+- Next.js source code.
+- Meta WhatsApp Cloud API integration.
+- MongoDB Atlas message persistence.
+- Webhook verification and message processing.
+- Message history dashboard.
+- README setup and configuration guide.
+- Automated tests.
+- Postman API collection.
+- Screenshots or demonstration video of successful messaging.
+
+## 17. Conclusion
+
+This project demonstrates practical integration of Meta's official WhatsApp Business Platform using a full-stack TypeScript application.
+
+It covers WABA configuration, secure API communication, outgoing messaging, incoming webhook processing, signature validation, MongoDB persistence and dashboard-based message history.
+
+The implementation demonstrates the complete messaging workflow between WhatsApp users, Meta Cloud API, a Next.js backend and a persistent database.
 
 ---
 
-## Security Considerations
-
-- **Server-only credentials**: Environment variables are read exclusively on the server via `utils/env.ts` guarded by `assertServerContext()`. No `NEXT_PUBLIC_` variables are used for secrets.
-- **No leaked tokens in logs or responses**: `utils/logger.ts` redacts sensitive keys (`token`, `secret`, `authorization`, `password`, `apiKey`, `signature`) as well as `Bearer ...` strings and configured secret values.
-- **Timing-safe webhook security**: Both `hub.verify_token` comparison and `X-Hub-Signature-256` HMAC-SHA256 verification against raw request bytes use `crypto.timingSafeEqual`.
-- **Git hygiene**: `.gitignore` ignores `.env*` (including `.env.local`) while keeping `.env.example` tracked with placeholder values only.
-
----
-
-## Completed vs. Pending Features
-
-### Completed
-- Project architecture (`app/api/`, `components/`, `services/`, `webhooks/`, `types/`, `utils/`)
-- Outbound text messaging (`POST /api/whatsapp/send`) and template messaging (`POST /api/whatsapp/template`) using official Meta Graph API formats
-- Live non-secret Meta account diagnostics (`GET /api/whatsapp/status`) and health check (`GET /api/health`)
-- Webhook verification (`GET /api/whatsapp/webhook`) and signed event/status ingestion (`POST /api/whatsapp/webhook`) with in-memory TTL deduplication
-- Modern responsive SaaS dashboard with Overview, Send Message, Template Message, Message History (session), Webhooks, and Settings
-- Automated Vitest test suite, Postman collection, ESLint, TypeScript checks, and production build verification
-
-### Pending / Future Enhancements
-- Persistent database storage (e.g., SQLite + Prisma or PostgreSQL) for message history and webhook delivery status tracking across server restarts
-- Multi-instance distributed webhook deduplication (e.g., Redis) instead of single-process in-memory TTL store
-- Media upload/download endpoints and interactive message builders (buttons/lists)
-- Frontend React Testing Library / Playwright end-to-end UI test suite
-#   r a m o r r a . i o  
- 
+**Project:** Ramorra WhatsApp API Integration  
+**Framework:** Next.js + TypeScript  
+**Messaging Platform:** Meta WhatsApp Business Platform (Cloud API)  
+**Database:** MongoDB Atlas  
+**Deployment:** Vercel
