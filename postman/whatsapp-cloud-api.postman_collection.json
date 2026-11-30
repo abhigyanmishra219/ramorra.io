@@ -1,0 +1,102 @@
+{
+  "info": {
+    "name": "Ramorra WhatsApp Cloud API",
+    "description": "Postman collection for testing WhatsApp Cloud API endpoints, template messaging, and webhooks.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "recipientPhone", "value": "+919555536312" },
+    { "key": "webhookVerifyToken", "value": "your_webhook_verify_token_here" }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/health"
+      }
+    },
+    {
+      "name": "2. WhatsApp Connection Status",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/whatsapp/status"
+      }
+    },
+    {
+      "name": "3. Send Valid Text Message",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"message\": \"Hello from Postman test!\"\n}"
+        },
+        "url": "{{baseUrl}}/api/whatsapp/send"
+      }
+    },
+    {
+      "name": "4. Send Invalid Phone Number (Expect 400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"invalid-phone\",\n  \"message\": \"Hello\"\n}"
+        },
+        "url": "{{baseUrl}}/api/whatsapp/send"
+      }
+    },
+    {
+      "name": "5. Send Empty Message (Expect 400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"message\": \"   \"\n}"
+        },
+        "url": "{{baseUrl}}/api/whatsapp/send"
+      }
+    },
+    {
+      "name": "6. Send Sample Template (hello_world)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"templateName\": \"hello_world\",\n  \"languageCode\": \"en_US\"\n}"
+        },
+        "url": "{{baseUrl}}/api/whatsapp/template"
+      }
+    },
+    {
+      "name": "7. Verify Webhook (GET Challenge)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token={{webhookVerifyToken}}&hub.challenge=postman_challenge_123"
+      }
+    },
+    {
+      "name": "8. Reject Invalid Webhook Verify Token (Expect 403)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=postman_challenge_123"
+      }
+    },
+    {
+      "name": "9. Reject Unsigned Webhook POST (Expect 401)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": []\n}"
+        },
+        "url": "{{baseUrl}}/api/whatsapp/webhook"
+      }
+    }
+  ]
+}
