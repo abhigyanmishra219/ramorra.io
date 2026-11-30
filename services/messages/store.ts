@@ -1,28 +1,26 @@
-import { randomUUID } from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import {
+  WhatsAppMessageModel,
+  type WhatsAppMessageDocument,
+} from "@/models/WhatsAppMessage";
 import type {
+  MessageHistoryPagination,
   ParsedIncomingWhatsAppMessage,
   StoredWhatsAppMessage,
   WhatsAppDeliveryStatus,
+  WhatsAppMessageDirection,
 } from "@/types";
 import { assertServerContext, logger } from "@/utils";
 
-const DEFAULT_MAX_RECORDS = 500;
-
 export interface RecordOutgoingMessageInput {
-  messageId: string | null;
-  phoneNumber: string;
-  messageType: "text" | "template";
+  messageId: string;
+  from: string;
+  to: string;
+  type: "text" | "template";
   templateName?: string;
   text: string;
-  status: "accepted" | "failed";
-  timestamp?: string;
-  errorCode?: string;
-  errorMessage?: string;
-  metaCode?: number;
-  fbtraceId?: string;
+  status?: WhatsAppDeliveryStatus;
+  timestamp?: Date;
 }
 
 export interface ApplyStatusUpdateInput {
@@ -34,6 +32,17 @@ export interface ApplyStatusUpdateInput {
   errorMessage?: string;
 }
 
+export interface ListMessagesOptions {
+  page?: number;
+  limit?: number;
+  direction?: WhatsAppMessageDirection;
+}
+
+export interface ListMessagesResult {
+  messages: StoredWhatsAppMessage[];
+  pagination: MessageHistoryPagination;
+}
+
 export interface MessageStore {
   hasMessageId(messageId: string): Promise<boolean>;
   recordIncomingMessage(
@@ -43,210 +52,257 @@ export interface MessageStore {
     input: RecordOutgoingMessageInput
   ): Promise<StoredWhatsAppMessage>;
   applyStatusUpdate(input: ApplyStatusUpdateInput): Promise<{ updated: boolean }>;
-  listMessages(): Promise<StoredWhatsAppMessage[]>;
+  listMessages(options?: ListMessagesOptions): Promise<ListMessagesResult>;
   clear(): Promise<void>;
 }
 
-interface MessageStoreOptions {
-  filePath?: string | null;
-  maxRecords?: number;
+const STATUS_PRECEDENCE: Record<WhatsAppDeliveryStatus, number> = {
+  accepted: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  failed: 4,
+};
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    (error as { code?: unknown }).code === 11000
+  );
 }
 
-function resolveDefaultStorePath(): string | null {
-  if (process.env.VITEST === "true") {
-    return null;
-  }
+type LeanMessageDoc = Omit<WhatsAppMessageDocument, keyof Document> & {
+  _id: unknown;
+  createdAt?: Date;
+  updatedAt?: Date;
+};
 
-  const localDataDir = path.join(process.cwd(), ".data");
-  try {
-    fs.mkdirSync(localDataDir, { recursive: true });
-    fs.accessSync(localDataDir, fs.constants.W_OK);
-    return path.join(localDataDir, "whatsapp-messages.json");
-  } catch {
-    // Serverless environments (e.g. Vercel) mount the project dir read-only;
-    // fall back to /tmp for ephemeral warm-instance storage.
-    try {
-      const tmpDir = os.tmpdir();
-      fs.accessSync(tmpDir, fs.constants.W_OK);
-      return path.join(tmpDir, "ramorra-whatsapp-messages.json");
-    } catch {
-      return null;
-    }
-  }
-}
-
-export function createMessageStore(
-  options: MessageStoreOptions = {}
-): MessageStore {
-  const maxRecords = options.maxRecords ?? DEFAULT_MAX_RECORDS;
-  const resolvedPath =
-    options.filePath !== undefined
-      ? options.filePath
-      : resolveDefaultStorePath();
-
-  let loaded = false;
-  let records: StoredWhatsAppMessage[] = [];
-  let writeQueue: Promise<void> = Promise.resolve();
-
-  const ensureLoaded = () => {
-    if (loaded) return;
-    loaded = true;
-    if (!resolvedPath) return;
-
-    try {
-      if (fs.existsSync(resolvedPath)) {
-        const raw = fs.readFileSync(resolvedPath, "utf8");
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          records = parsed as StoredWhatsAppMessage[];
+function toStoredMessage(doc: LeanMessageDoc): StoredWhatsAppMessage {
+  return {
+    id: String(doc._id),
+    messageId: doc.messageId,
+    from: doc.from,
+    to: doc.to,
+    direction: doc.direction,
+    type: doc.type,
+    text: doc.text ?? null,
+    ...(doc.senderName ? { senderName: doc.senderName } : {}),
+    ...(doc.templateName ? { templateName: doc.templateName } : {}),
+    timestamp:
+      doc.timestamp instanceof Date
+        ? doc.timestamp.toISOString()
+        : new Date(doc.timestamp).toISOString(),
+    status: doc.status,
+    ...(doc.latestStatusAt
+      ? {
+          latestStatusAt:
+            doc.latestStatusAt instanceof Date
+              ? doc.latestStatusAt.toISOString()
+              : new Date(doc.latestStatusAt).toISOString(),
         }
-      }
-    } catch (error) {
-      logger.warn("Unable to read local message store file; starting empty", {
-        errorMessage: error instanceof Error ? error.message : "Read error",
-      });
-      records = [];
-    }
+      : {}),
+    ...(doc.errorCode !== undefined ? { errorCode: doc.errorCode } : {}),
+    ...(doc.errorMessage ? { errorMessage: doc.errorMessage } : {}),
+    ...(doc.createdAt
+      ? { createdAt: new Date(doc.createdAt).toISOString() }
+      : {}),
+    ...(doc.updatedAt
+      ? { updatedAt: new Date(doc.updatedAt).toISOString() }
+      : {}),
   };
+}
 
-  const persist = async () => {
-    if (!resolvedPath) return;
-    const snapshot = JSON.stringify(records, null, 2);
-    writeQueue = writeQueue.then(async () => {
-      try {
-        await fs.promises.mkdir(path.dirname(resolvedPath), {
-          recursive: true,
-        });
-        await fs.promises.writeFile(resolvedPath, snapshot, "utf8");
-      } catch (error) {
-        logger.warn("Failed to persist message store snapshot", {
-          errorMessage: error instanceof Error ? error.message : "Write error",
-        });
-      }
-    });
-    await writeQueue;
-  };
-
+/**
+ * MongoDB Atlas / Mongoose implementation of the WhatsApp message store.
+ */
+export function createMessageStore(): MessageStore {
   return {
     async hasMessageId(messageId: string): Promise<boolean> {
       assertServerContext();
-      ensureLoaded();
-      return records.some((item) => item.messageId === messageId);
+      await connectToDatabase();
+      const existing = await WhatsAppMessageModel.exists({ messageId });
+      return existing !== null;
     },
 
     async recordIncomingMessage(
       message: ParsedIncomingWhatsAppMessage
     ): Promise<{ stored: boolean; record: StoredWhatsAppMessage }> {
       assertServerContext();
-      ensureLoaded();
+      await connectToDatabase();
 
-      const existing = records.find(
-        (item) =>
-          item.direction === "incoming" && item.messageId === message.messageId
-      );
-      if (existing) {
-        return { stored: false, record: existing };
+      const timestampDate = message.timestampIso
+        ? new Date(message.timestampIso)
+        : new Date();
+      const businessNumber =
+        message.displayPhoneNumber ??
+        message.phoneNumberId ??
+        "whatsapp_business";
+
+      try {
+        const created = await WhatsAppMessageModel.create({
+          messageId: message.messageId,
+          from: message.from,
+          to: businessNumber,
+          direction: "incoming",
+          type: message.type,
+          text: message.text,
+          ...(message.senderName ? { senderName: message.senderName } : {}),
+          timestamp: timestampDate,
+          status: "received",
+        });
+
+        return {
+          stored: true,
+          record: toStoredMessage(created.toObject() as LeanMessageDoc),
+        };
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          const existing = await WhatsAppMessageModel.findOne({
+            messageId: message.messageId,
+          }).lean();
+          if (existing) {
+            return {
+              stored: false,
+              record: toStoredMessage(existing as LeanMessageDoc),
+            };
+          }
+        }
+        throw error;
       }
-
-      const record: StoredWhatsAppMessage = {
-        id: randomUUID(),
-        messageId: message.messageId,
-        direction: "incoming",
-        phoneNumber: message.from,
-        ...(message.senderName ? { senderName: message.senderName } : {}),
-        messageType: message.type,
-        text:
-          message.text !== null
-            ? message.text
-            : `[Unsupported ${message.type} message]`,
-        status: "received",
-        timestamp: message.timestampIso ?? new Date().toISOString(),
-      };
-
-      records = [record, ...records].slice(0, maxRecords);
-      await persist();
-      return { stored: true, record };
     },
 
     async recordOutgoingMessage(
       input: RecordOutgoingMessageInput
     ): Promise<StoredWhatsAppMessage> {
       assertServerContext();
-      ensureLoaded();
+      await connectToDatabase();
 
-      if (input.messageId) {
-        const existing = records.find(
-          (item) =>
-            item.direction === "outgoing" && item.messageId === input.messageId
-        );
-        if (existing) {
-          return existing;
+      try {
+        const created = await WhatsAppMessageModel.create({
+          messageId: input.messageId,
+          from: input.from,
+          to: input.to,
+          direction: "outgoing",
+          type: input.type,
+          ...(input.templateName ? { templateName: input.templateName } : {}),
+          text: input.text,
+          timestamp: input.timestamp ?? new Date(),
+          status: input.status ?? "accepted",
+        });
+
+        return toStoredMessage(created.toObject() as LeanMessageDoc);
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          const existing = await WhatsAppMessageModel.findOne({
+            messageId: input.messageId,
+          }).lean();
+          if (existing) {
+            return toStoredMessage(existing as LeanMessageDoc);
+          }
         }
+        throw error;
       }
-
-      const record: StoredWhatsAppMessage = {
-        id: randomUUID(),
-        messageId: input.messageId,
-        direction: "outgoing",
-        phoneNumber: input.phoneNumber,
-        messageType: input.messageType,
-        ...(input.templateName ? { templateName: input.templateName } : {}),
-        text: input.text,
-        status: input.status,
-        timestamp: input.timestamp ?? new Date().toISOString(),
-        ...(input.errorCode ? { errorCode: input.errorCode } : {}),
-        ...(input.errorMessage ? { errorMessage: input.errorMessage } : {}),
-        ...(input.metaCode !== undefined ? { metaCode: input.metaCode } : {}),
-        ...(input.fbtraceId ? { fbtraceId: input.fbtraceId } : {}),
-      };
-
-      records = [record, ...records].slice(0, maxRecords);
-      await persist();
-      return record;
     },
 
     async applyStatusUpdate(
       input: ApplyStatusUpdateInput
     ): Promise<{ updated: boolean }> {
       assertServerContext();
-      ensureLoaded();
+      await connectToDatabase();
 
-      const target = records.find(
-        (item) =>
-          item.direction === "outgoing" && item.messageId === input.messageId
-      );
-      if (!target) {
+      const existing = await WhatsAppMessageModel.findOne({
+        messageId: input.messageId,
+        direction: "outgoing",
+      });
+
+      if (!existing) {
         return { updated: false };
       }
 
-      target.status = input.status;
-      target.latestStatusAt = input.timestampIso;
-      if (input.status === "failed") {
-        if (input.errorCode !== undefined) target.metaCode = input.errorCode;
-        if (input.errorMessage) target.errorMessage = input.errorMessage;
+      const currentRank =
+        existing.status in STATUS_PRECEDENCE
+          ? STATUS_PRECEDENCE[existing.status as WhatsAppDeliveryStatus]
+          : 0;
+      const incomingRank = STATUS_PRECEDENCE[input.status];
+
+      if (incomingRank < currentRank) {
+        return { updated: false };
       }
 
-      await persist();
+      existing.status = input.status;
+      existing.latestStatusAt = new Date(input.timestampIso);
+      if (input.status === "failed") {
+        if (input.errorCode !== undefined) existing.errorCode = input.errorCode;
+        if (input.errorMessage) existing.errorMessage = input.errorMessage;
+      }
+
+      await existing.save();
+      logger.info("Updated outgoing WhatsApp message status in MongoDB", {
+        messageId: input.messageId,
+        status: input.status,
+      });
+
       return { updated: true };
     },
 
-    async listMessages(): Promise<StoredWhatsAppMessage[]> {
+    async listMessages(
+      options: ListMessagesOptions = {}
+    ): Promise<ListMessagesResult> {
       assertServerContext();
-      ensureLoaded();
-      return [...records];
+      await connectToDatabase();
+
+      const page = Math.max(1, Math.floor(options.page ?? 1));
+      const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 25)));
+      const filter = options.direction
+        ? { direction: options.direction }
+        : {};
+
+      const [docs, total] = await Promise.all([
+        WhatsAppMessageModel.find(filter)
+          .sort({ timestamp: -1, createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .select({
+            messageId: 1,
+            from: 1,
+            to: 1,
+            direction: 1,
+            type: 1,
+            text: 1,
+            senderName: 1,
+            templateName: 1,
+            timestamp: 1,
+            status: 1,
+            latestStatusAt: 1,
+            errorCode: 1,
+            errorMessage: 1,
+            createdAt: 1,
+            updatedAt: 1,
+          })
+          .lean(),
+        WhatsAppMessageModel.countDocuments(filter),
+      ]);
+
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+
+      return {
+        messages: docs.map((doc) => toStoredMessage(doc as LeanMessageDoc)),
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasMore: page < totalPages,
+        },
+      };
     },
 
     async clear(): Promise<void> {
       assertServerContext();
-      loaded = true;
-      records = [];
-      if (resolvedPath && fs.existsSync(resolvedPath)) {
-        try {
-          await fs.promises.unlink(resolvedPath);
-        } catch {
-          // Ignore cleanup errors in tests
-        }
-      }
+      await connectToDatabase();
+      await WhatsAppMessageModel.deleteMany({});
     },
   };
 }

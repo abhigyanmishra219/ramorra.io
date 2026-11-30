@@ -4,6 +4,7 @@ export interface EnvReadinessStatus {
   apiVersion: boolean;
   webhookVerifyToken: boolean;
   metaAppSecret: boolean;
+  mongodbUri: boolean;
   allConfigured: boolean;
 }
 

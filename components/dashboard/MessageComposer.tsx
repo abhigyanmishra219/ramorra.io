@@ -111,6 +111,7 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
           direction: "outgoing",
+          from: "business",
           to: payload.data.recipientWaId,
           message: trimmedMessage,
           messageType: "text",
@@ -145,14 +146,12 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
           direction: "outgoing",
+          from: "business",
           to: normalizedTo,
           message: trimmedMessage,
           messageType: "text",
           status: "failed",
-          errorCode: errorDetail?.code,
           errorMessage,
-          metaCode: details?.metaCode,
-          fbtraceId: details?.fbtraceId,
           timestamp: new Date().toISOString(),
         };
 
@@ -169,11 +168,11 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
       const record: MessageActivityRecord = {
         id: crypto.randomUUID(),
         direction: "outgoing",
+        from: "business",
         to: normalizedTo,
         message: trimmedMessage,
         messageType: "text",
         status: "failed",
-        errorCode: "NETWORK_ERROR",
         errorMessage: "Unable to reach /api/whatsapp/send.",
         timestamp: new Date().toISOString(),
       };

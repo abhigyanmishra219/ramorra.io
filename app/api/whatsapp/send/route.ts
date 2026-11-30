@@ -1,10 +1,10 @@
 import type { NextRequest } from "next/server";
 import { defaultMessageStore } from "@/services/messages";
-import { createWhatsAppService, WhatsAppApiError } from "@/services/whatsapp";
+import { createWhatsAppService } from "@/services/whatsapp";
 import {
   createErrorResponse,
   createSuccessResponse,
-  redactSecretStrings,
+  logger,
   validateSendTextRequest,
 } from "@/utils";
 import { handleWhatsAppRouteError } from "../_route-error";
@@ -38,29 +38,27 @@ export async function POST(request: NextRequest) {
       previewUrl: validation.data.previewUrl,
     });
 
-    await defaultMessageStore.recordOutgoingMessage({
-      messageId: result.messageId,
-      phoneNumber: result.recipientWaId,
-      messageType: "text",
-      text: validation.data.message,
-      status: "accepted",
-    });
+    try {
+      await defaultMessageStore.recordOutgoingMessage({
+        messageId: result.messageId,
+        from: process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || "whatsapp_business",
+        to: result.recipientWaId,
+        type: "text",
+        text: validation.data.message,
+        status: "accepted",
+      });
+    } catch (persistError) {
+      logger.error("Failed to persist outgoing WhatsApp message in MongoDB", {
+        messageId: result.messageId,
+        errorMessage:
+          persistError instanceof Error
+            ? persistError.message
+            : "Database error",
+      });
+    }
 
     return createSuccessResponse(result, 200);
   } catch (error) {
-    if (error instanceof WhatsAppApiError) {
-      await defaultMessageStore.recordOutgoingMessage({
-        messageId: null,
-        phoneNumber: validation.data.to,
-        messageType: "text",
-        text: validation.data.message,
-        status: "failed",
-        errorCode: "WHATSAPP_API_ERROR",
-        errorMessage: redactSecretStrings(error.details ?? error.message),
-        metaCode: error.metaCode,
-        fbtraceId: error.fbtraceId,
-      });
-    }
     return handleWhatsAppRouteError(error, "POST /api/whatsapp/send");
   }
 }

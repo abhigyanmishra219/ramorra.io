@@ -46,6 +46,11 @@ export function SettingsSection({
       description: "App Secret for verifying incoming webhook signatures",
       configured: environment.metaAppSecret,
     },
+    {
+      key: "MONGODB_URI",
+      description: "MongoDB Atlas connection string for message persistence",
+      configured: environment.mongodbUri,
+    },
   ];
 
   return (

@@ -10,6 +10,23 @@ vi.mock("next/server", async (importOriginal) => {
   };
 });
 
+vi.mock("@/services/messages", () => ({
+  defaultMessageStore: {
+    hasMessageId: async () => false,
+    recordIncomingMessage: async (msg: { messageId: string }) => ({
+      stored: true,
+      record: { id: msg.messageId },
+    }),
+    recordOutgoingMessage: async () => ({}),
+    applyStatusUpdate: async () => ({ updated: true }),
+    listMessages: async () => ({
+      messages: [],
+      pagination: { page: 1, limit: 25, total: 0, totalPages: 1, hasMore: false },
+    }),
+    clear: async () => undefined,
+  },
+}));
+
 import {
   GET as webhookGet,
   POST as webhookPost,

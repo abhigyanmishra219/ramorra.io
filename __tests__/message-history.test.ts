@@ -1,15 +1,142 @@
 import { createHmac } from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import type { StoredWhatsAppMessage } from "@/types";
 
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
   return {
     ...actual,
     connection: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+const inMemoryMockDocs: StoredWhatsAppMessage[] = [];
+
+vi.mock("@/lib/db/mongodb", () => ({
+  connectToDatabase: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock("@/models/WhatsAppMessage", () => {
+  const findExisting = (query: Record<string, unknown>) =>
+    inMemoryMockDocs.find((doc) =>
+      Object.entries(query).every(
+        ([k, v]) => (doc as unknown as Record<string, unknown>)[k] === v
+      )
+    );
+
+  return {
+    WhatsAppMessageModel: {
+      exists: vi.fn(async (query: Record<string, unknown>) => {
+        const hit = findExisting(query);
+        return hit ? { _id: hit.id } : null;
+      }),
+      create: vi.fn(async (payload: Record<string, unknown>) => {
+        if (findExisting({ messageId: payload.messageId })) {
+          const dupErr = new Error("E11000 duplicate key error") as Error & {
+            code: number;
+          };
+          dupErr.code = 11000;
+          throw dupErr;
+        }
+        const now = new Date();
+        const stored: StoredWhatsAppMessage = {
+          id: `mongo_${inMemoryMockDocs.length + 1}`,
+          messageId: String(payload.messageId),
+          from: String(payload.from),
+          to: String(payload.to),
+          direction: payload.direction as "incoming" | "outgoing",
+          type: String(payload.type),
+          text: (payload.text as string | null) ?? null,
+          ...(payload.senderName
+            ? { senderName: String(payload.senderName) }
+            : {}),
+          ...(payload.templateName
+            ? { templateName: String(payload.templateName) }
+            : {}),
+          timestamp:
+            payload.timestamp instanceof Date
+              ? payload.timestamp.toISOString()
+              : String(payload.timestamp),
+          status: payload.status as StoredWhatsAppMessage["status"],
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        };
+        inMemoryMockDocs.push(stored);
+        return {
+          toObject: () => ({ ...stored, _id: stored.id }),
+        };
+      }),
+      findOne: vi.fn((query: Record<string, unknown>) => {
+        const match = findExisting(query);
+        const docObj = match
+          ? {
+              ...match,
+              _id: match.id,
+              async save() {
+                const idx = inMemoryMockDocs.findIndex(
+                  (d) => d.id === match.id
+                );
+                if (idx >= 0) {
+                  inMemoryMockDocs[idx] = {
+                    ...inMemoryMockDocs[idx],
+                    status: this.status,
+                    latestStatusAt:
+                      (this.latestStatusAt as unknown) instanceof Date
+                        ? (this.latestStatusAt as unknown as Date).toISOString()
+                        : this.latestStatusAt,
+                    errorCode: this.errorCode,
+                    errorMessage: this.errorMessage,
+                  };
+                }
+              },
+            }
+          : null;
+        return {
+          lean: async () => (match ? { ...match, _id: match.id } : null),
+          then: (resolve: (val: unknown) => void) => resolve(docObj),
+        };
+      }),
+      find: vi.fn((filter: Record<string, unknown>) => {
+        let filtered = inMemoryMockDocs.filter((doc) =>
+          Object.entries(filter).every(
+            ([k, v]) => (doc as unknown as Record<string, unknown>)[k] === v
+          )
+        );
+        const chain = {
+          sort: () => {
+            filtered = [...filtered].sort(
+              (a, b) =>
+                new Date(b.timestamp).getTime() -
+                new Date(a.timestamp).getTime()
+            );
+            return chain;
+          },
+          skip: (n: number) => {
+            filtered = filtered.slice(n);
+            return chain;
+          },
+          limit: (n: number) => {
+            filtered = filtered.slice(0, n);
+            return chain;
+          },
+          select: () => chain,
+          lean: async () =>
+            filtered.map((d) => ({ ...d, _id: d.id })),
+        };
+        return chain;
+      }),
+      countDocuments: vi.fn(async (filter: Record<string, unknown>) => {
+        return inMemoryMockDocs.filter((doc) =>
+          Object.entries(filter).every(
+            ([k, v]) => (doc as unknown as Record<string, unknown>)[k] === v
+          )
+        ).length;
+      }),
+      deleteMany: vi.fn(async () => {
+        inMemoryMockDocs.length = 0;
+      }),
+    },
   };
 });
 
@@ -32,7 +159,7 @@ function signBody(body: string): string {
   return `sha256=${createHmac("sha256", TEST_APP_SECRET).update(body).digest("hex")}`;
 }
 
-describe("Message Persistence, Incoming History & Status Updates", () => {
+describe("MongoDB Message Persistence, History API & Status Updates", () => {
   const originalEnv = { ...process.env };
 
   beforeEach(async () => {
@@ -51,124 +178,121 @@ describe("Message Persistence, Incoming History & Status Updates", () => {
     vi.restoreAllMocks();
   });
 
-  it("persists incoming and outgoing messages across store reloads and deduplicates by wamid", async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "wa-store-test-"));
-    const tempFile = path.join(tempDir, "messages.json");
+  it("persists incoming and outgoing messages, handles E11000 duplicates, and updates delivery status", async () => {
+    const storeA = createMessageStore();
+    const dedupA = createWebhookDeduplicationStore();
+    const processorA = createWhatsAppWebhookProcessor({
+      deduplicationStore: dedupA,
+      messageStore: storeA,
+    });
 
-    try {
-      const storeA = createMessageStore({ filePath: tempFile });
-      const dedupA = createWebhookDeduplicationStore();
-      const processorA = createWhatsAppWebhookProcessor({
-        deduplicationStore: dedupA,
-        messageStore: storeA,
-      });
+    await storeA.recordOutgoingMessage({
+      messageId: "wamid.out.persist.1",
+      from: TEST_PHONE_ID,
+      to: "919555536312",
+      type: "text",
+      text: "Outbound hello",
+      status: "accepted",
+      timestamp: new Date("2026-11-30T10:00:00.000Z"),
+    });
 
-      await storeA.recordOutgoingMessage({
-        messageId: "wamid.out.persist.1",
-        phoneNumber: "919555536312",
-        messageType: "text",
-        text: "Outbound hello",
-        status: "accepted",
-      });
-
-      await processorA.processPayload({
-        object: "whatsapp_business_account",
-        entry: [
-          {
-            id: "waba_1",
-            changes: [
-              {
-                field: "messages",
-                value: {
-                  messaging_product: "whatsapp",
-                  contacts: [
-                    { profile: { name: "Alice" }, wa_id: "919555536312" },
-                  ],
-                  messages: [
-                    {
-                      from: "919555536312",
-                      id: "wamid.in.persist.1",
-                      timestamp: "1710000100",
-                      type: "text",
-                      text: { body: "Inbound reply" },
-                    },
-                  ],
-                  statuses: [
-                    {
-                      id: "wamid.out.persist.1",
-                      status: "delivered",
-                      timestamp: "1710000105",
-                      recipient_id: "919555536312",
-                    },
-                  ],
+    await processorA.processPayload({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: "waba_1",
+          changes: [
+            {
+              field: "messages",
+              value: {
+                messaging_product: "whatsapp",
+                metadata: {
+                  display_phone_number: "15551524648",
+                  phone_number_id: TEST_PHONE_ID,
                 },
+                contacts: [
+                  { profile: { name: "Alice" }, wa_id: "919555536312" },
+                ],
+                messages: [
+                  {
+                    from: "919555536312",
+                    id: "wamid.in.persist.1",
+                    timestamp: "1710000100",
+                    type: "text",
+                    text: { body: "Inbound reply" },
+                  },
+                ],
+                statuses: [
+                  {
+                    id: "wamid.out.persist.1",
+                    status: "delivered",
+                    timestamp: "1710000105",
+                    recipient_id: "919555536312",
+                  },
+                ],
               },
-            ],
-          },
-        ],
-      });
+            },
+          ],
+        },
+      ],
+    });
 
-      // Simulate fresh server restart with empty in-memory dedup & new store reading same file
-      const storeB = createMessageStore({ filePath: tempFile });
-      const dedupB = createWebhookDeduplicationStore();
-      const processorB = createWhatsAppWebhookProcessor({
-        deduplicationStore: dedupB,
-        messageStore: storeB,
-      });
+    // Simulate separate request / cold container with empty in-memory dedup
+    const processorB = createWhatsAppWebhookProcessor({
+      deduplicationStore: createWebhookDeduplicationStore(),
+      messageStore: createMessageStore(),
+    });
 
-      // Duplicate incoming webhook delivery after restart should be suppressed by store wamid check
-      const dupResult = await processorB.processPayload({
-        object: "whatsapp_business_account",
-        entry: [
-          {
-            id: "waba_1",
-            changes: [
-              {
-                field: "messages",
-                value: {
-                  messaging_product: "whatsapp",
-                  messages: [
-                    {
-                      from: "919555536312",
-                      id: "wamid.in.persist.1",
-                      timestamp: "1710000100",
-                      type: "text",
-                      text: { body: "Inbound reply" },
-                    },
-                  ],
-                },
+    const dupResult = await processorB.processPayload({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: "waba_1",
+          changes: [
+            {
+              field: "messages",
+              value: {
+                messaging_product: "whatsapp",
+                messages: [
+                  {
+                    from: "919555536312",
+                    id: "wamid.in.persist.1",
+                    timestamp: "1710000100",
+                    type: "text",
+                    text: { body: "Inbound reply" },
+                  },
+                ],
               },
-            ],
-          },
-        ],
-      });
+            },
+          ],
+        },
+      ],
+    });
 
-      expect(dupResult.processedMessages).toEqual([]);
-      expect(dupResult.duplicateMessageIds).toEqual(["wamid.in.persist.1"]);
+    expect(dupResult.processedMessages).toEqual([]);
+    expect(dupResult.duplicateMessageIds).toEqual(["wamid.in.persist.1"]);
 
-      const listed = await storeB.listMessages();
-      expect(listed).toHaveLength(2);
-      expect(listed[0]).toMatchObject({
-        direction: "incoming",
-        messageId: "wamid.in.persist.1",
-        phoneNumber: "919555536312",
-        senderName: "Alice",
-        text: "Inbound reply",
-        status: "received",
-      });
-      expect(listed[1]).toMatchObject({
-        direction: "outgoing",
-        messageId: "wamid.out.persist.1",
-        phoneNumber: "919555536312",
-        text: "Outbound hello",
-        status: "delivered",
-      });
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
+    const listed = await storeA.listMessages({ page: 1, limit: 10 });
+    expect(listed.messages).toHaveLength(2);
+    expect(listed.messages[0]).toMatchObject({
+      direction: "outgoing",
+      messageId: "wamid.out.persist.1",
+      to: "919555536312",
+      text: "Outbound hello",
+      status: "delivered",
+    });
+    expect(listed.messages[1]).toMatchObject({
+      direction: "incoming",
+      messageId: "wamid.in.persist.1",
+      from: "919555536312",
+      to: "15551524648",
+      senderName: "Alice",
+      text: "Inbound reply",
+      status: "received",
+    });
   });
 
-  it("exposes incoming and outgoing messages in GET /api/whatsapp/history without secrets", async () => {
+  it("supports newest-first pagination and filtering in GET /api/whatsapp/history without secrets", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -198,6 +322,10 @@ describe("Message Persistence, Incoming History & Status Updates", () => {
               field: "messages",
               value: {
                 messaging_product: "whatsapp",
+                metadata: {
+                  display_phone_number: "15551524648",
+                  phone_number_id: TEST_PHONE_ID,
+                },
                 contacts: [{ profile: { name: "Bob" }, wa_id: "919555536312" }],
                 messages: [
                   {
@@ -236,27 +364,37 @@ describe("Message Persistence, Incoming History & Status Updates", () => {
     );
     expect((await webhookPost(webhookReq)).status).toBe(200);
 
-    const historyRes = await historyGet();
+    const historyRes = await historyGet(
+      new NextRequest(
+        "http://localhost:3000/api/whatsapp/history?page=1&limit=1&direction=incoming"
+      )
+    );
     expect(historyRes.status).toBe(200);
     const historyJson = await historyRes.json();
 
     expect(historyJson.success).toBe(true);
-    expect(historyJson.data.messages).toHaveLength(2);
+    expect(historyJson.data.pagination).toEqual({
+      page: 1,
+      limit: 1,
+      total: 1,
+      totalPages: 1,
+      hasMore: false,
+    });
+    expect(historyJson.data.messages).toHaveLength(1);
     expect(historyJson.data.messages[0]).toMatchObject({
       direction: "incoming",
       messageId: "wamid.in.route.1",
-      phoneNumber: "919555536312",
+      from: "919555536312",
+      to: "15551524648",
       senderName: "Bob",
       text: "Received via webhook",
       status: "received",
     });
-    expect(historyJson.data.messages[1]).toMatchObject({
-      direction: "outgoing",
-      messageId: "wamid.out.route.1",
-      phoneNumber: "919555536312",
-      text: "Hi there",
-      status: "read",
-    });
+
+    const badPaginationRes = await historyGet(
+      new NextRequest("http://localhost:3000/api/whatsapp/history?page=0")
+    );
+    expect(badPaginationRes.status).toBe(400);
 
     const serialized = JSON.stringify(historyJson);
     expect(serialized).not.toContain(TEST_TOKEN);

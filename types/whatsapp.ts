@@ -304,20 +304,29 @@ export type WhatsAppDeliveryStatus =
 
 export interface StoredWhatsAppMessage {
   id: string;
-  messageId: string | null;
+  messageId: string;
+  from: string;
+  to: string;
   direction: WhatsAppMessageDirection;
-  phoneNumber: string;
-  senderName?: string;
-  messageType: WhatsAppMessageType | string;
-  templateName?: string;
+  type: WhatsAppMessageType | string;
   text: string | null;
-  status: WhatsAppDeliveryStatus | "received";
+  senderName?: string;
+  templateName?: string;
   timestamp: string;
+  status: WhatsAppDeliveryStatus | "received";
   latestStatusAt?: string;
-  errorCode?: string;
+  errorCode?: number;
   errorMessage?: string;
-  metaCode?: number;
-  fbtraceId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MessageHistoryPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
 }
 
 export interface WebhookProcessingSummary {

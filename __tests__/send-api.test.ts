@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+
+vi.mock("@/services/messages", () => ({
+  defaultMessageStore: {
+    hasMessageId: vi.fn().mockResolvedValue(false),
+    recordIncomingMessage: vi.fn(),
+    recordOutgoingMessage: vi.fn().mockResolvedValue({}),
+    applyStatusUpdate: vi.fn().mockResolvedValue({ updated: false }),
+    listMessages: vi.fn(),
+    clear: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
 import { POST as sendTextPost } from "@/app/api/whatsapp/send/route";
 import { POST as sendTemplatePost } from "@/app/api/whatsapp/template/route";
 import { defaultMessageStore } from "@/services/messages";

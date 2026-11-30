@@ -14,21 +14,20 @@ export type DashboardTab =
 
 export interface MessageActivityRecord {
   id: string;
-  direction?: WhatsAppMessageDirection;
+  direction: WhatsAppMessageDirection;
+  from: string;
   to: string;
   senderName?: string;
   message: string;
-  messageType?: string;
+  messageType: string;
   templateName?: string;
   status: WhatsAppDeliveryStatus | "received";
   httpStatus?: number;
   messageStatus?: string;
   messageId?: string;
   latestStatusAt?: string;
-  errorCode?: string;
+  errorCode?: number;
   errorMessage?: string;
-  metaCode?: number;
-  fbtraceId?: string;
   timestamp: string;
 }
 
@@ -57,5 +56,20 @@ export function getConnectionBadgeMeta(state: WhatsAppConnectionState): {
       return { label: "Auth Error", variant: "error" };
     case "unreachable":
       return { label: "Unreachable", variant: "error" };
+  }
+}
+
+export function formatMessageDateTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString([], {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return iso;
   }
 }

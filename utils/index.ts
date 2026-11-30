@@ -3,6 +3,7 @@ export {
   assertServerContext,
   getEnvReadiness,
   getMetaAppSecret,
+  getMongoDbUri,
   getWebhookVerifyToken,
   getWhatsAppConfig,
   getWhatsAppMessagingConfig,

@@ -14,6 +14,7 @@ const REQUIRED_ENV_KEYS = [
   ...MESSAGING_ENV_KEYS,
   "WEBHOOK_VERIFY_TOKEN",
   "META_APP_SECRET",
+  "MONGODB_URI",
 ] as const;
 
 type RequiredEnvKey = (typeof REQUIRED_ENV_KEYS)[number];
@@ -54,6 +55,7 @@ export function getEnvReadiness(): EnvReadinessStatus {
   const apiVersion = readEnvValue("WHATSAPP_API_VERSION").length > 0;
   const webhookVerifyToken = readEnvValue("WEBHOOK_VERIFY_TOKEN").length > 0;
   const metaAppSecret = readEnvValue("META_APP_SECRET").length > 0;
+  const mongodbUri = readEnvValue("MONGODB_URI").length > 0;
 
   return {
     whatsappToken,
@@ -61,12 +63,14 @@ export function getEnvReadiness(): EnvReadinessStatus {
     apiVersion,
     webhookVerifyToken,
     metaAppSecret,
+    mongodbUri,
     allConfigured:
       whatsappToken &&
       phoneNumberId &&
       apiVersion &&
       webhookVerifyToken &&
-      metaAppSecret,
+      metaAppSecret &&
+      mongodbUri,
   };
 }
 
@@ -166,4 +170,20 @@ export function getMetaAppSecret(): string {
     );
   }
   return appSecret;
+}
+
+/**
+ * Reads the MongoDB Atlas connection URI from the server environment.
+ * Throws WhatsAppConfigError if MONGODB_URI is not configured.
+ */
+export function getMongoDbUri(): string {
+  assertServerContext();
+  const uri = readEnvValue("MONGODB_URI");
+  if (!uri) {
+    throw new WhatsAppConfigError(
+      "Missing required environment variable: MONGODB_URI",
+      ["MONGODB_URI"]
+    );
+  }
+  return uri;
 }

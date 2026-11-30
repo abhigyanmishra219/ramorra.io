@@ -4,6 +4,7 @@ import type { WhatsAppAccountStatus } from "@/types";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
+  formatMessageDateTime,
   getConnectionBadgeMeta,
   type DashboardTab,
   type MessageActivityRecord,
@@ -14,19 +15,10 @@ interface OverviewSectionProps {
   isRefreshingStatus: boolean;
   onRefreshStatus: () => void;
   activity: MessageActivityRecord[];
+  isLoadingHistory: boolean;
+  historyError: string | null;
+  onRefreshHistory: () => void;
   onNavigate: (tab: DashboardTab) => void;
-}
-
-function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
 }
 
 export function OverviewSection({
@@ -34,11 +26,14 @@ export function OverviewSection({
   isRefreshingStatus,
   onRefreshStatus,
   activity,
+  isLoadingHistory,
+  historyError,
+  onRefreshHistory,
   onNavigate,
 }: OverviewSectionProps) {
   const badge = getConnectionBadgeMeta(accountStatus.connectionState);
   const outgoingCount = activity.filter(
-    (item) => (item.direction ?? "outgoing") === "outgoing" && item.status !== "failed"
+    (item) => item.direction === "outgoing" && item.status !== "failed"
   ).length;
   const incomingCount = activity.filter(
     (item) => item.direction === "incoming"
@@ -106,7 +101,7 @@ export function OverviewSection({
 
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-950">
           <span className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Messages Tracked
+            Stored Messages
           </span>
           <p className="mt-3 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
             {outgoingCount + incomingCount}
@@ -146,9 +141,40 @@ export function OverviewSection({
 
       <Card
         title="Recent Messaging Activity"
-        subtitle="Latest incoming webhook events and outbound WhatsApp API requests"
+        subtitle="Latest incoming webhook events and outbound messages from MongoDB (auto-refreshes every 10s)"
       >
-        {recentActivity.length === 0 ? (
+        <div className="mb-3 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={onRefreshHistory}
+            disabled={isLoadingHistory}
+            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            {isLoadingHistory ? "Refreshing..." : "Refresh Activity"}
+          </button>
+        </div>
+
+        {historyError ? (
+          <div
+            role="alert"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
+          >
+            <span>{historyError}</span>
+            <button
+              type="button"
+              onClick={onRefreshHistory}
+              className="rounded border border-rose-300 bg-white px-2.5 py-1 font-medium text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {isLoadingHistory && recentActivity.length === 0 ? (
+          <p className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            Loading recent messages...
+          </p>
+        ) : recentActivity.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 px-4 py-10 text-center dark:border-zinc-800">
             <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
               No messages recorded yet
@@ -169,8 +195,8 @@ export function OverviewSection({
           <div className="space-y-3">
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
               {recentActivity.map((item) => {
-                const direction = item.direction ?? "outgoing";
-                const isIncoming = direction === "incoming";
+                const isIncoming = item.direction === "incoming";
+                const partyNumber = isIncoming ? item.from : item.to;
 
                 return (
                   <li
@@ -184,8 +210,13 @@ export function OverviewSection({
                           variant={isIncoming ? "info" : "neutral"}
                         />
                         <span className="font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                          +{item.to}
+                          {isIncoming ? "From: " : "To: "}+{partyNumber}
                         </span>
+                        {item.senderName ? (
+                          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                            ({item.senderName})
+                          </span>
+                        ) : null}
                         <StatusBadge
                           label={
                             isIncoming
@@ -217,23 +248,21 @@ export function OverviewSection({
                       ) : null}
                     </div>
                     <span className="shrink-0 font-mono text-xs text-zinc-400">
-                      {formatTime(item.timestamp)}
+                      {formatMessageDateTime(item.timestamp)}
                     </span>
                   </li>
                 );
               })}
             </ul>
-            {activity.length > 5 ? (
-              <div className="pt-2 text-right">
-                <button
-                  type="button"
-                  onClick={() => onNavigate("history")}
-                  className="text-xs font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-                >
-                  View all {activity.length} messages →
-                </button>
-              </div>
-            ) : null}
+            <div className="pt-2 text-right">
+              <button
+                type="button"
+                onClick={() => onNavigate("history")}
+                className="text-xs font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+              >
+                Open full Message History →
+              </button>
+            </div>
           </div>
         )}
       </Card>

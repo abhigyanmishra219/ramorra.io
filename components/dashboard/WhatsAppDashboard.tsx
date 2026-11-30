@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type {
   ApiResponse,
   EnvReadinessStatus,
+  MessageHistoryPagination,
   StoredWhatsAppMessage,
   WhatsAppAccountStatus,
+  WhatsAppMessageDirection,
 } from "@/types";
 import { Sidebar } from "./Sidebar";
 import { OverviewSection } from "./OverviewSection";
@@ -16,28 +18,39 @@ import { WebhooksSection } from "./WebhooksSection";
 import { SettingsSection } from "./SettingsSection";
 import type { DashboardTab, MessageActivityRecord } from "./types";
 
+type HistoryFilter = "all" | WhatsAppMessageDirection;
+
+const DEFAULT_PAGINATION: MessageHistoryPagination = {
+  page: 1,
+  limit: 25,
+  total: 0,
+  totalPages: 1,
+  hasMore: false,
+};
+
 interface WhatsAppDashboardProps {
   initialAccountStatus: WhatsAppAccountStatus;
   initialEnvironment: EnvReadinessStatus;
   initialMessages?: StoredWhatsAppMessage[];
+  initialPagination?: MessageHistoryPagination;
+  initialHistoryError?: string | null;
 }
 
 function toActivityRecord(item: StoredWhatsAppMessage): MessageActivityRecord {
   return {
     id: item.id,
     direction: item.direction,
-    to: item.phoneNumber,
+    from: item.from,
+    to: item.to,
     senderName: item.senderName,
-    message: item.text ?? `[${item.messageType}]`,
-    messageType: item.messageType,
+    message: item.text ?? `[Unsupported ${item.type} message]`,
+    messageType: item.type,
     templateName: item.templateName,
     status: item.status,
-    messageId: item.messageId ?? undefined,
+    messageId: item.messageId,
     latestStatusAt: item.latestStatusAt,
     errorCode: item.errorCode,
     errorMessage: item.errorMessage,
-    metaCode: item.metaCode,
-    fbtraceId: item.fbtraceId,
     timestamp: item.timestamp,
   };
 }
@@ -64,7 +77,7 @@ const TAB_TITLES: Record<
   history: {
     title: "Message History",
     subtitle:
-      "Inspect incoming webhook messages, outbound dispatches, and delivery status updates.",
+      "Inspect persisted incoming webhook messages, outbound dispatches, and delivery statuses.",
   },
   webhooks: {
     title: "Webhooks",
@@ -82,6 +95,8 @@ export function WhatsAppDashboard({
   initialAccountStatus,
   initialEnvironment,
   initialMessages = [],
+  initialPagination = DEFAULT_PAGINATION,
+  initialHistoryError = null,
 }: WhatsAppDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -90,36 +105,101 @@ export function WhatsAppDashboard({
   const [environment, setEnvironment] =
     useState<EnvReadinessStatus>(initialEnvironment);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
-  const [isRefreshingHistory, setIsRefreshingHistory] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(
+    initialHistoryError
+  );
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const [pagination, setPagination] =
+    useState<MessageHistoryPagination>(initialPagination);
   const [activity, setActivity] = useState<MessageActivityRecord[]>(() =>
     initialMessages.map(toActivityRecord)
   );
 
-  const handleRefreshHistory = useCallback(async () => {
-    setIsRefreshingHistory(true);
-    try {
-      const response = await fetch("/api/whatsapp/history", {
-        method: "GET",
-        cache: "no-store",
-      });
-      const payload = (await response.json()) as ApiResponse<{
-        messages: StoredWhatsAppMessage[];
-      }>;
-      if (response.ok && payload.success) {
-        setActivity(payload.data.messages.map(toActivityRecord));
+  const fetchHistory = useCallback(
+    async (
+      targetPage: number,
+      targetFilter: HistoryFilter,
+      showLoading = true
+    ) => {
+      if (showLoading) {
+        setIsLoadingHistory(true);
       }
-    } catch {
-      // Preserve currently displayed records if history refresh fails
-    } finally {
-      setIsRefreshingHistory(false);
+
+      try {
+        const params = new URLSearchParams({
+          page: String(targetPage),
+          limit: "25",
+          direction: targetFilter,
+        });
+        const response = await fetch(
+          `/api/whatsapp/history?${params.toString()}`,
+          {
+            method: "GET",
+            cache: "no-store",
+          }
+        );
+        const payload = (await response.json()) as ApiResponse<{
+          messages: StoredWhatsAppMessage[];
+          pagination: MessageHistoryPagination;
+        }>;
+
+        if (response.ok && payload.success) {
+          setActivity(payload.data.messages.map(toActivityRecord));
+          setPagination(payload.data.pagination);
+          setHistoryError(null);
+        } else {
+          setHistoryError(
+            !payload.success
+              ? payload.error.message
+              : "Failed to load message history."
+          );
+        }
+      } catch {
+        setHistoryError("Unable to reach /api/whatsapp/history.");
+      } finally {
+        if (showLoading) {
+          setIsLoadingHistory(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Automatically poll for new incoming messages or status updates while Overview or History is open.
+  useEffect(() => {
+    if (activeTab !== "overview" && activeTab !== "history") {
+      return;
     }
-  }, []);
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchHistory(pagination.page, historyFilter, false);
+      }
+    }, 10000);
+
+    return () => clearInterval(intervalId);
+  }, [activeTab, fetchHistory, historyFilter, pagination.page]);
 
   const handleSelectTab = (tab: DashboardTab) => {
     setActiveTab(tab);
     if (tab === "overview" || tab === "history") {
-      void handleRefreshHistory();
+      const targetFilter = tab === "overview" ? "all" : historyFilter;
+      const targetPage = tab === "overview" ? 1 : pagination.page;
+      if (tab === "overview" && historyFilter !== "all") {
+        setHistoryFilter("all");
+      }
+      void fetchHistory(targetPage, targetFilter, true);
     }
+  };
+
+  const handleChangeFilter = (nextFilter: HistoryFilter) => {
+    setHistoryFilter(nextFilter);
+    void fetchHistory(1, nextFilter, true);
+  };
+
+  const handleChangePage = (nextPage: number) => {
+    void fetchHistory(nextPage, historyFilter, true);
   };
 
   const handleRefreshStatus = async () => {
@@ -151,7 +231,7 @@ export function WhatsAppDashboard({
 
   const handleMessageAttempt = (record: MessageActivityRecord) => {
     setActivity((prev) => [record, ...prev]);
-    void handleRefreshHistory();
+    void fetchHistory(1, historyFilter, false);
   };
 
   const headerMeta = TAB_TITLES[activeTab];
@@ -162,7 +242,7 @@ export function WhatsAppDashboard({
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         accountStatus={accountStatus}
-        historyCount={activity.length}
+        historyCount={pagination.total || activity.length}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -220,6 +300,11 @@ export function WhatsAppDashboard({
               isRefreshingStatus={isRefreshingStatus}
               onRefreshStatus={handleRefreshStatus}
               activity={activity}
+              isLoadingHistory={isLoadingHistory}
+              historyError={historyError}
+              onRefreshHistory={() =>
+                void fetchHistory(1, "all", true)
+              }
               onNavigate={handleSelectTab}
             />
           ) : null}
@@ -235,8 +320,15 @@ export function WhatsAppDashboard({
           {activeTab === "history" ? (
             <MessageHistorySection
               activity={activity}
-              isRefreshingHistory={isRefreshingHistory}
-              onRefreshHistory={handleRefreshHistory}
+              pagination={pagination}
+              filter={historyFilter}
+              onChangeFilter={handleChangeFilter}
+              onChangePage={handleChangePage}
+              isLoadingHistory={isLoadingHistory}
+              historyError={historyError}
+              onRefreshHistory={() =>
+                void fetchHistory(pagination.page, historyFilter, true)
+              }
               onNavigate={handleSelectTab}
             />
           ) : null}

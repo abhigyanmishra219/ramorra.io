@@ -1,18 +1,21 @@
 const SENSITIVE_KEY_PATTERN =
-  /token|secret|authorization|password|apikey|api_key|signature/i;
+  /token|secret|authorization|password|apikey|api_key|signature|mongodb|connectionstring|uri/i;
 
 const SECRET_ENV_KEYS = [
   "WHATSAPP_TOKEN",
   "WEBHOOK_VERIFY_TOKEN",
   "META_APP_SECRET",
+  "MONGODB_URI",
 ] as const;
 
 /**
- * Scrubs Bearer tokens and configured secret values from arbitrary strings
+ * Scrubs Bearer tokens, MongoDB URIs, and configured secret values from arbitrary strings
  * so credentials cannot leak into logs or client-facing error messages.
  */
 export function redactSecretStrings(input: string): string {
-  let sanitized = input.replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, "Bearer [REDACTED]");
+  let sanitized = input
+    .replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, "Bearer [REDACTED]")
+    .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, "mongodb://[REDACTED]");
 
   if (typeof process !== "undefined" && process.env) {
     for (const envKey of SECRET_ENV_KEYS) {

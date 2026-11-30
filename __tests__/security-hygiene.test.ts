@@ -57,6 +57,9 @@ describe("12. Credential Exposure & Repository Security Hygiene", () => {
     expect(loggedString).not.toContain("meta_secret_value_654321");
     expect(loggedString).toContain("[REDACTED]");
     expect(redactSecretStrings("Bearer xyz123")).toBe("Bearer [REDACTED]");
+    expect(
+      redactSecretStrings("mongodb+srv://user:pass@cluster0.mongodb.net/db")
+    ).toBe("mongodb://[REDACTED]");
   });
 
   it("never uses NEXT_PUBLIC_ for secrets and never imports server-only modules in client components", () => {

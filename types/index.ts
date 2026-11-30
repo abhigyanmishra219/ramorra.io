@@ -29,6 +29,7 @@ export type {
   WhatsAppTemplateButtonParameter,
   WhatsAppTemplateComponent,
   WhatsAppTemplateParameter,
+  MessageHistoryPagination,
   ParsedIncomingWhatsAppMessage,
   StoredWhatsAppMessage,
   WebhookProcessingSummary,

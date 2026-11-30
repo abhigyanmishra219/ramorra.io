@@ -251,6 +251,7 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
           direction: "outgoing",
+          from: "business",
           to: payload.data.recipientWaId,
           message: summaryLabel,
           messageType: "template",
@@ -286,16 +287,14 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
           direction: "outgoing",
+          from: "business",
           to: normalizedTo,
           message: summaryLabel,
           messageType: "template",
           templateName: validation.data.templateName,
           status: "failed",
           httpStatus: response.status,
-          errorCode: errorDetail?.code,
           errorMessage,
-          metaCode: details?.metaCode,
-          fbtraceId: details?.fbtraceId,
           timestamp: new Date().toISOString(),
         };
 
@@ -313,12 +312,12 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
       const record: MessageActivityRecord = {
         id: crypto.randomUUID(),
         direction: "outgoing",
+        from: "business",
         to: normalizedTo,
         message: summaryLabel,
         messageType: "template",
         templateName: validation.data.templateName,
         status: "failed",
-        errorCode: "NETWORK_ERROR",
         errorMessage: "Unable to reach /api/whatsapp/template.",
         timestamp: new Date().toISOString(),
       };
