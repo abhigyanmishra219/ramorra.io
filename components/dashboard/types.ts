@@ -1,4 +1,8 @@
-import type { WhatsAppConnectionState } from "@/types";
+import type {
+  WhatsAppConnectionState,
+  WhatsAppDeliveryStatus,
+  WhatsAppMessageDirection,
+} from "@/types";
 
 export type DashboardTab =
   | "overview"
@@ -10,14 +14,17 @@ export type DashboardTab =
 
 export interface MessageActivityRecord {
   id: string;
+  direction?: WhatsAppMessageDirection;
   to: string;
+  senderName?: string;
   message: string;
-  messageType?: "text" | "template";
+  messageType?: string;
   templateName?: string;
-  status: "sent" | "failed";
+  status: WhatsAppDeliveryStatus | "received";
   httpStatus?: number;
   messageStatus?: string;
   messageId?: string;
+  latestStatusAt?: string;
   errorCode?: string;
   errorMessage?: string;
   metaCode?: number;

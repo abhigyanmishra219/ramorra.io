@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST as sendTextPost } from "@/app/api/whatsapp/send/route";
 import { POST as sendTemplatePost } from "@/app/api/whatsapp/template/route";
+import { defaultMessageStore } from "@/services/messages";
 
 const TEST_TOKEN = "test-secret-whatsapp-token-12345";
 const TEST_PHONE_ID = "1504833259377136";
@@ -18,14 +19,16 @@ function makeJsonRequest(url: string, body: unknown): NextRequest {
 describe("WhatsApp Messaging API Routes & Security", () => {
   const originalEnv = { ...process.env };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env.WHATSAPP_TOKEN = TEST_TOKEN;
     process.env.WHATSAPP_PHONE_NUMBER_ID = TEST_PHONE_ID;
     process.env.WHATSAPP_API_VERSION = TEST_API_VERSION;
+    await defaultMessageStore.clear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     process.env = { ...originalEnv };
+    await defaultMessageStore.clear();
     vi.restoreAllMocks();
   });
 

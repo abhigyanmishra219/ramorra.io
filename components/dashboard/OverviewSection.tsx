@@ -37,7 +37,12 @@ export function OverviewSection({
   onNavigate,
 }: OverviewSectionProps) {
   const badge = getConnectionBadgeMeta(accountStatus.connectionState);
-  const totalSent = activity.filter((item) => item.status === "sent").length;
+  const outgoingCount = activity.filter(
+    (item) => (item.direction ?? "outgoing") === "outgoing" && item.status !== "failed"
+  ).length;
+  const incomingCount = activity.filter(
+    (item) => item.direction === "incoming"
+  ).length;
   const totalFailed = activity.filter((item) => item.status === "failed").length;
   const recentActivity = activity.slice(0, 5);
 
@@ -101,15 +106,14 @@ export function OverviewSection({
 
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-950">
           <span className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Session Messages Sent
+            Messages Tracked
           </span>
           <p className="mt-3 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-            {totalSent}
+            {outgoingCount + incomingCount}
           </p>
           <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-            {totalFailed > 0
-              ? `${totalFailed} failed attempt${totalFailed === 1 ? "" : "s"} this session`
-              : "Confirmed by Meta Cloud API"}
+            {outgoingCount} outgoing · {incomingCount} incoming
+            {totalFailed > 0 ? ` · ${totalFailed} failed` : ""}
           </p>
         </div>
 
@@ -142,16 +146,16 @@ export function OverviewSection({
 
       <Card
         title="Recent Messaging Activity"
-        subtitle="Latest requests processed during the current application session"
+        subtitle="Latest incoming webhook events and outbound WhatsApp API requests"
       >
         {recentActivity.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 px-4 py-10 text-center dark:border-zinc-800">
             <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
-              No messages sent in this session yet
+              No messages recorded yet
             </p>
             <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
-              Use the Send Message composer to test sending a real WhatsApp text
-              message and inspect Meta&apos;s returned message ID.
+              Use the Send Message composer or receive an incoming WhatsApp
+              webhook message to see activity here.
             </p>
             <button
               type="button"
@@ -164,39 +168,60 @@ export function OverviewSection({
         ) : (
           <div className="space-y-3">
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
-              {recentActivity.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                        +{item.to}
-                      </span>
-                      <StatusBadge
-                        label={item.status === "sent" ? "Accepted" : "Failed"}
-                        variant={item.status === "sent" ? "ready" : "error"}
-                      />
+              {recentActivity.map((item) => {
+                const direction = item.direction ?? "outgoing";
+                const isIncoming = direction === "incoming";
+
+                return (
+                  <li
+                    key={item.id}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge
+                          label={isIncoming ? "Incoming" : "Outgoing"}
+                          variant={isIncoming ? "info" : "neutral"}
+                        />
+                        <span className="font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          +{item.to}
+                        </span>
+                        <StatusBadge
+                          label={
+                            isIncoming
+                              ? "Received"
+                              : item.status === "failed"
+                                ? "Failed"
+                                : item.status
+                          }
+                          variant={
+                            isIncoming
+                              ? "info"
+                              : item.status === "failed"
+                                ? "error"
+                                : "ready"
+                          }
+                        />
+                      </div>
+                      <p className="mt-1 truncate text-sm text-zinc-600 dark:text-zinc-400">
+                        {item.message}
+                      </p>
+                      {item.messageId ? (
+                        <p className="mt-1 truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                          ID: {item.messageId}
+                        </p>
+                      ) : item.errorMessage ? (
+                        <p className="mt-1 truncate text-[11px] text-rose-600 dark:text-rose-400">
+                          {item.errorMessage}
+                        </p>
+                      ) : null}
                     </div>
-                    <p className="mt-1 truncate text-sm text-zinc-600 dark:text-zinc-400">
-                      {item.message}
-                    </p>
-                    {item.messageId ? (
-                      <p className="mt-1 truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                        ID: {item.messageId}
-                      </p>
-                    ) : item.errorMessage ? (
-                      <p className="mt-1 truncate text-[11px] text-rose-600 dark:text-rose-400">
-                        {item.errorMessage}
-                      </p>
-                    ) : null}
-                  </div>
-                  <span className="shrink-0 font-mono text-xs text-zinc-400">
-                    {formatTime(item.timestamp)}
-                  </span>
-                </li>
-              ))}
+                    <span className="shrink-0 font-mono text-xs text-zinc-400">
+                      {formatTime(item.timestamp)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
             {activity.length > 5 ? (
               <div className="pt-2 text-right">

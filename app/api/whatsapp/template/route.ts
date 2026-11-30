@@ -1,8 +1,10 @@
 import type { NextRequest } from "next/server";
-import { createWhatsAppService } from "@/services/whatsapp";
+import { defaultMessageStore } from "@/services/messages";
+import { createWhatsAppService, WhatsAppApiError } from "@/services/whatsapp";
 import {
   createErrorResponse,
   createSuccessResponse,
+  redactSecretStrings,
   validateSendTemplateRequest,
 } from "@/utils";
 import { handleWhatsAppRouteError } from "../_route-error";
@@ -28,6 +30,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const templateSummary = `[Template: ${validation.data.templateName} (${validation.data.languageCode})]`;
+
   try {
     const whatsappService = createWhatsAppService();
     const result = await whatsappService.sendTemplateMessage({
@@ -37,8 +41,31 @@ export async function POST(request: NextRequest) {
       components: validation.data.components,
     });
 
+    await defaultMessageStore.recordOutgoingMessage({
+      messageId: result.messageId,
+      phoneNumber: result.recipientWaId,
+      messageType: "template",
+      templateName: validation.data.templateName,
+      text: templateSummary,
+      status: "accepted",
+    });
+
     return createSuccessResponse(result, 200);
   } catch (error) {
+    if (error instanceof WhatsAppApiError) {
+      await defaultMessageStore.recordOutgoingMessage({
+        messageId: null,
+        phoneNumber: validation.data.to,
+        messageType: "template",
+        templateName: validation.data.templateName,
+        text: templateSummary,
+        status: "failed",
+        errorCode: "WHATSAPP_API_ERROR",
+        errorMessage: redactSecretStrings(error.details ?? error.message),
+        metaCode: error.metaCode,
+        fbtraceId: error.fbtraceId,
+      });
+    }
     return handleWhatsAppRouteError(error, "POST /api/whatsapp/template");
   }
 }

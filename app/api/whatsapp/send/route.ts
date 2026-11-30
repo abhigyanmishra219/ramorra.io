@@ -1,8 +1,10 @@
 import type { NextRequest } from "next/server";
-import { createWhatsAppService } from "@/services/whatsapp";
+import { defaultMessageStore } from "@/services/messages";
+import { createWhatsAppService, WhatsAppApiError } from "@/services/whatsapp";
 import {
   createErrorResponse,
   createSuccessResponse,
+  redactSecretStrings,
   validateSendTextRequest,
 } from "@/utils";
 import { handleWhatsAppRouteError } from "../_route-error";
@@ -36,8 +38,29 @@ export async function POST(request: NextRequest) {
       previewUrl: validation.data.previewUrl,
     });
 
+    await defaultMessageStore.recordOutgoingMessage({
+      messageId: result.messageId,
+      phoneNumber: result.recipientWaId,
+      messageType: "text",
+      text: validation.data.message,
+      status: "accepted",
+    });
+
     return createSuccessResponse(result, 200);
   } catch (error) {
+    if (error instanceof WhatsAppApiError) {
+      await defaultMessageStore.recordOutgoingMessage({
+        messageId: null,
+        phoneNumber: validation.data.to,
+        messageType: "text",
+        text: validation.data.message,
+        status: "failed",
+        errorCode: "WHATSAPP_API_ERROR",
+        errorMessage: redactSecretStrings(error.details ?? error.message),
+        metaCode: error.metaCode,
+        fbtraceId: error.fbtraceId,
+      });
+    }
     return handleWhatsAppRouteError(error, "POST /api/whatsapp/send");
   }
 }

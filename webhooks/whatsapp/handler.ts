@@ -1,9 +1,11 @@
 import type {
   ParsedIncomingWhatsAppMessage,
   WebhookProcessingSummary,
+  WhatsAppDeliveryStatus,
   WhatsAppWebhookMessage,
   WhatsAppWebhookPayload,
 } from "@/types";
+import { defaultMessageStore, type MessageStore } from "@/services/messages";
 import { assertServerContext, logger } from "@/utils";
 import {
   defaultWebhookDeduplicationStore,
@@ -12,6 +14,7 @@ import {
 
 export interface WhatsAppWebhookProcessorOptions {
   deduplicationStore?: WebhookDeduplicationStore;
+  messageStore?: MessageStore;
   onTextMessage?: (message: ParsedIncomingWhatsAppMessage) => Promise<void> | void;
 }
 
@@ -71,6 +74,7 @@ export function createWhatsAppWebhookProcessor(
 ) {
   const dedupStore =
     options.deduplicationStore ?? defaultWebhookDeduplicationStore;
+  const messageStore = options.messageStore ?? defaultMessageStore;
 
   return {
     async processPayload(
@@ -123,7 +127,11 @@ export function createWhatsAppWebhookProcessor(
               }
 
               const dedupKey = `message:${message.id}`;
-              if (dedupStore.hasProcessed(dedupKey)) {
+              if (
+                dedupStore.hasProcessed(dedupKey) ||
+                (await messageStore.hasMessageId(message.id))
+              ) {
+                dedupStore.markProcessed(dedupKey);
                 duplicateMessageIds.push(message.id);
                 logger.info("Skipped duplicate WhatsApp webhook message", {
                   messageId: message.id,
@@ -138,6 +146,13 @@ export function createWhatsAppWebhookProcessor(
                 value.metadata?.phone_number_id,
                 value.metadata?.display_phone_number
               );
+
+              const { stored } = await messageStore.recordIncomingMessage(parsed);
+              if (!stored) {
+                dedupStore.markProcessed(dedupKey);
+                duplicateMessageIds.push(message.id);
+                continue;
+              }
 
               if (parsed.supported) {
                 logger.info("Processed incoming WhatsApp text message", {
@@ -186,6 +201,29 @@ export function createWhatsAppWebhookProcessor(
               }
               dedupStore.markProcessed(statusKey);
               statusUpdatesCount += 1;
+
+              const normalizedStatus = statusEvent.status;
+              if (
+                normalizedStatus === "sent" ||
+                normalizedStatus === "delivered" ||
+                normalizedStatus === "read" ||
+                normalizedStatus === "failed"
+              ) {
+                const firstErr = Array.isArray(statusEvent.errors)
+                  ? statusEvent.errors[0]
+                  : undefined;
+                await messageStore.applyStatusUpdate({
+                  messageId: statusEvent.id,
+                  status: normalizedStatus as WhatsAppDeliveryStatus,
+                  recipientId: statusEvent.recipient_id,
+                  timestampIso:
+                    parseTimestampToIso(statusEvent.timestamp) ??
+                    new Date().toISOString(),
+                  errorCode: firstErr?.code,
+                  errorMessage:
+                    firstErr?.error_data?.details ?? firstErr?.message,
+                });
+              }
 
               logger.info("Recorded WhatsApp outbound message status update", {
                 messageId: statusEvent.id,

@@ -250,11 +250,12 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
       if (response.ok && payload.success && payload.data.messageId) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
+          direction: "outgoing",
           to: payload.data.recipientWaId,
           message: summaryLabel,
           messageType: "template",
           templateName: validation.data.templateName,
-          status: "sent",
+          status: "accepted",
           httpStatus: response.status,
           messageStatus: payload.data.messageStatus,
           messageId: payload.data.messageId,
@@ -284,6 +285,7 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
 
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
+          direction: "outgoing",
           to: normalizedTo,
           message: summaryLabel,
           messageType: "template",
@@ -310,6 +312,7 @@ export function TemplateComposer({ onMessageAttempt }: TemplateComposerProps) {
     } catch {
       const record: MessageActivityRecord = {
         id: crypto.randomUUID(),
+        direction: "outgoing",
         to: normalizedTo,
         message: summaryLabel,
         messageType: "template",

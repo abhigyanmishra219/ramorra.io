@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { WhatsAppDashboard } from "@/components";
+import { defaultMessageStore } from "@/services/messages";
 import { createWhatsAppService } from "@/services/whatsapp";
 import { getEnvReadiness } from "@/utils";
 
@@ -8,15 +9,17 @@ async function DashboardLoader() {
   await connection();
 
   const whatsappService = createWhatsAppService();
-  const [accountStatus, environment] = await Promise.all([
+  const [accountStatus, environment, initialMessages] = await Promise.all([
     whatsappService.getAccountStatus(),
     Promise.resolve(getEnvReadiness()),
+    defaultMessageStore.listMessages(),
   ]);
 
   return (
     <WhatsAppDashboard
       initialAccountStatus={accountStatus}
       initialEnvironment={environment}
+      initialMessages={initialMessages}
     />
   );
 }

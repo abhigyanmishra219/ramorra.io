@@ -14,6 +14,7 @@ import {
   GET as webhookGet,
   POST as webhookPost,
 } from "@/app/api/whatsapp/webhook/route";
+import { defaultMessageStore } from "@/services/messages";
 import { defaultWebhookDeduplicationStore } from "@/webhooks/whatsapp";
 
 const TEST_VERIFY_TOKEN = "test-webhook-verify-token-999";
@@ -26,15 +27,17 @@ function signPayload(rawBody: string, secret = TEST_APP_SECRET): string {
 describe("WhatsApp Webhook Verification & Event Processing", () => {
   const originalEnv = { ...process.env };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env.WEBHOOK_VERIFY_TOKEN = TEST_VERIFY_TOKEN;
     process.env.META_APP_SECRET = TEST_APP_SECRET;
     defaultWebhookDeduplicationStore.clear();
+    await defaultMessageStore.clear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     process.env = { ...originalEnv };
     defaultWebhookDeduplicationStore.clear();
+    await defaultMessageStore.clear();
     vi.restoreAllMocks();
   });
 
@@ -83,11 +86,52 @@ describe("WhatsApp Webhook Verification & Event Processing", () => {
     const allLogs = [...infoSpy.mock.calls, ...warnSpy.mock.calls]
       .map((call) => String(call[0]))
       .join("\n");
-    expect(allLogs).toContain('"envVarPresent":true');
-    expect(allLogs).toContain('"verifyMatch":true');
-    expect(allLogs).toContain('"verifyMatch":false');
     expect(allLogs).not.toContain(TEST_VERIFY_TOKEN);
     expect(allLogs).not.toContain("wrong_token");
+
+    const parsedWarnLogs = warnSpy.mock.calls.map(
+      (call) =>
+        JSON.parse(String(call[0])) as {
+          level: string;
+          message: string;
+          metadata?: Record<string, unknown>;
+        }
+    );
+
+    const rejectedLogs = parsedWarnLogs.filter(
+      (entry) =>
+        entry.message ===
+        "Webhook verification rejected due to invalid mode or token"
+    );
+    expect(rejectedLogs).toHaveLength(3);
+    expect(rejectedLogs[0].metadata).toMatchObject({
+      envVarPresent: true,
+      modeMatches: true,
+      verifyMatch: false,
+    });
+    expect(rejectedLogs[1].metadata).toMatchObject({
+      envVarPresent: true,
+      modeMatches: false,
+      verifyMatch: true,
+    });
+    expect(rejectedLogs[2].metadata).toMatchObject({
+      envVarPresent: true,
+      modeMatches: true,
+      verifyMatch: false,
+    });
+
+    const parsedInfoLogs = infoSpy.mock.calls.map(
+      (call) =>
+        JSON.parse(String(call[0])) as {
+          message: string;
+          metadata?: Record<string, unknown>;
+        }
+    );
+    expect(parsedInfoLogs[0].metadata).toMatchObject({
+      envVarPresent: true,
+      modeMatches: true,
+      verifyMatch: true,
+    });
   });
 
   it("9. rejects POST webhook requests with missing, malformed, or invalid X-Hub-Signature-256", async () => {

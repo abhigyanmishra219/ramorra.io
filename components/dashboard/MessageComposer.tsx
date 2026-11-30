@@ -110,9 +110,13 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
       if (response.ok && payload.success && payload.data.messageId) {
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
+          direction: "outgoing",
           to: payload.data.recipientWaId,
           message: trimmedMessage,
-          status: "sent",
+          messageType: "text",
+          status: "accepted",
+          httpStatus: response.status,
+          messageStatus: payload.data.messageStatus,
           messageId: payload.data.messageId,
           timestamp: payload.timestamp,
         };
@@ -140,8 +144,10 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
 
         const record: MessageActivityRecord = {
           id: crypto.randomUUID(),
+          direction: "outgoing",
           to: normalizedTo,
           message: trimmedMessage,
+          messageType: "text",
           status: "failed",
           errorCode: errorDetail?.code,
           errorMessage,
@@ -162,8 +168,10 @@ export function MessageComposer({ onMessageAttempt }: MessageComposerProps) {
     } catch {
       const record: MessageActivityRecord = {
         id: crypto.randomUUID(),
+        direction: "outgoing",
         to: normalizedTo,
         message: trimmedMessage,
+        messageType: "text",
         status: "failed",
         errorCode: "NETWORK_ERROR",
         errorMessage: "Unable to reach /api/whatsapp/send.",

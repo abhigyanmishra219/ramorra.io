@@ -293,6 +293,33 @@ export interface ParsedIncomingWhatsAppMessage {
   supported: boolean;
 }
 
+export type WhatsAppMessageDirection = "incoming" | "outgoing";
+
+export type WhatsAppDeliveryStatus =
+  | "accepted"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed";
+
+export interface StoredWhatsAppMessage {
+  id: string;
+  messageId: string | null;
+  direction: WhatsAppMessageDirection;
+  phoneNumber: string;
+  senderName?: string;
+  messageType: WhatsAppMessageType | string;
+  templateName?: string;
+  text: string | null;
+  status: WhatsAppDeliveryStatus | "received";
+  timestamp: string;
+  latestStatusAt?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  metaCode?: number;
+  fbtraceId?: string;
+}
+
 export interface WebhookProcessingSummary {
   received: true;
   object: string;

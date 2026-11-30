@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type {
   ApiResponse,
   EnvReadinessStatus,
+  StoredWhatsAppMessage,
   WhatsAppAccountStatus,
 } from "@/types";
 import { Sidebar } from "./Sidebar";
@@ -18,6 +19,27 @@ import type { DashboardTab, MessageActivityRecord } from "./types";
 interface WhatsAppDashboardProps {
   initialAccountStatus: WhatsAppAccountStatus;
   initialEnvironment: EnvReadinessStatus;
+  initialMessages?: StoredWhatsAppMessage[];
+}
+
+function toActivityRecord(item: StoredWhatsAppMessage): MessageActivityRecord {
+  return {
+    id: item.id,
+    direction: item.direction,
+    to: item.phoneNumber,
+    senderName: item.senderName,
+    message: item.text ?? `[${item.messageType}]`,
+    messageType: item.messageType,
+    templateName: item.templateName,
+    status: item.status,
+    messageId: item.messageId ?? undefined,
+    latestStatusAt: item.latestStatusAt,
+    errorCode: item.errorCode,
+    errorMessage: item.errorMessage,
+    metaCode: item.metaCode,
+    fbtraceId: item.fbtraceId,
+    timestamp: item.timestamp,
+  };
 }
 
 const TAB_TITLES: Record<
@@ -27,7 +49,7 @@ const TAB_TITLES: Record<
   overview: {
     title: "Overview",
     subtitle:
-      "Live Meta Cloud API connection status, test number, and session activity.",
+      "Live Meta Cloud API connection status, test number, and recent messages.",
   },
   send: {
     title: "Send Message",
@@ -42,7 +64,7 @@ const TAB_TITLES: Record<
   history: {
     title: "Message History",
     subtitle:
-      "Inspect every delivery attempt and Meta message ID from this session.",
+      "Inspect incoming webhook messages, outbound dispatches, and delivery status updates.",
   },
   webhooks: {
     title: "Webhooks",
@@ -59,6 +81,7 @@ const TAB_TITLES: Record<
 export function WhatsAppDashboard({
   initialAccountStatus,
   initialEnvironment,
+  initialMessages = [],
 }: WhatsAppDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -67,7 +90,37 @@ export function WhatsAppDashboard({
   const [environment, setEnvironment] =
     useState<EnvReadinessStatus>(initialEnvironment);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
-  const [activity, setActivity] = useState<MessageActivityRecord[]>([]);
+  const [isRefreshingHistory, setIsRefreshingHistory] = useState(false);
+  const [activity, setActivity] = useState<MessageActivityRecord[]>(() =>
+    initialMessages.map(toActivityRecord)
+  );
+
+  const handleRefreshHistory = useCallback(async () => {
+    setIsRefreshingHistory(true);
+    try {
+      const response = await fetch("/api/whatsapp/history", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const payload = (await response.json()) as ApiResponse<{
+        messages: StoredWhatsAppMessage[];
+      }>;
+      if (response.ok && payload.success) {
+        setActivity(payload.data.messages.map(toActivityRecord));
+      }
+    } catch {
+      // Preserve currently displayed records if history refresh fails
+    } finally {
+      setIsRefreshingHistory(false);
+    }
+  }, []);
+
+  const handleSelectTab = (tab: DashboardTab) => {
+    setActiveTab(tab);
+    if (tab === "overview" || tab === "history") {
+      void handleRefreshHistory();
+    }
+  };
 
   const handleRefreshStatus = async () => {
     if (isRefreshingStatus) return;
@@ -98,6 +151,7 @@ export function WhatsAppDashboard({
 
   const handleMessageAttempt = (record: MessageActivityRecord) => {
     setActivity((prev) => [record, ...prev]);
+    void handleRefreshHistory();
   };
 
   const headerMeta = TAB_TITLES[activeTab];
@@ -106,7 +160,7 @@ export function WhatsAppDashboard({
     <div className="flex min-h-screen bg-zinc-50 font-sans text-zinc-900 dark:bg-black dark:text-zinc-100">
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         accountStatus={accountStatus}
         historyCount={activity.length}
         mobileOpen={mobileMenuOpen}
@@ -150,7 +204,7 @@ export function WhatsAppDashboard({
             {activeTab !== "send" ? (
               <button
                 type="button"
-                onClick={() => setActiveTab("send")}
+                onClick={() => handleSelectTab("send")}
                 className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700"
               >
                 Send Message
@@ -166,7 +220,7 @@ export function WhatsAppDashboard({
               isRefreshingStatus={isRefreshingStatus}
               onRefreshStatus={handleRefreshStatus}
               activity={activity}
-              onNavigate={setActiveTab}
+              onNavigate={handleSelectTab}
             />
           ) : null}
 
@@ -181,7 +235,9 @@ export function WhatsAppDashboard({
           {activeTab === "history" ? (
             <MessageHistorySection
               activity={activity}
-              onNavigate={setActiveTab}
+              isRefreshingHistory={isRefreshingHistory}
+              onRefreshHistory={handleRefreshHistory}
+              onNavigate={handleSelectTab}
             />
           ) : null}
 

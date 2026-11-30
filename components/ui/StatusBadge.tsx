@@ -1,4 +1,4 @@
-type StatusVariant = "ready" | "pending" | "error" | "neutral";
+type StatusVariant = "ready" | "pending" | "error" | "info" | "neutral";
 
 interface StatusBadgeProps {
   label: string;
@@ -13,6 +13,8 @@ const VARIANT_CLASSES: Record<StatusVariant, string> = {
     "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300",
   error:
     "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300",
+  info:
+    "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900/60 dark:bg-sky-950/60 dark:text-sky-300",
   neutral:
     "border-zinc-200 bg-zinc-100 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300",
 };
@@ -21,6 +23,7 @@ const DOT_CLASSES: Record<StatusVariant, string> = {
   ready: "bg-emerald-500",
   pending: "bg-amber-500",
   error: "bg-rose-500",
+  info: "bg-sky-500",
   neutral: "bg-zinc-400",
 };
 
