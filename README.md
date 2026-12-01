@@ -497,3 +497,29 @@ The implementation demonstrates the complete messaging workflow between WhatsApp
 **Messaging Platform:** Meta WhatsApp Business Platform (Cloud API)  
 **Database:** MongoDB Atlas  
 **Deployment:** Vercel
+
+
+
+  ## 3. Open-Source Tools and Technologies
+
+The project uses the following open-source tools, libraries, and official APIs:
+
+| Tool / Technology | Purpose |
+|---|---|
+| Next.js | Framework used to build the application and backend API routes. |
+| React | Used to build the dashboard user interface. |
+| TypeScript | Provides type safety and better code maintainability. |
+| Node.js | JavaScript runtime for backend operations. |
+| MongoDB | Stores WhatsApp messages and related conversation data. |
+| MongoDB Node.js Driver / Mongoose | Used to connect the application to MongoDB and perform database operations. Include the one actually used in the project. |
+| Meta WhatsApp Cloud API | Official API used to send and receive WhatsApp messages. |
+| Vitest | Used for automated testing of API routes and application logic. |
+| ESLint | Used for code quality checks and identifying potential issues. |
+| Vercel | Used to deploy and host the application and webhook endpoints. |
+| Postman | Used to test API endpoints and verify request/response behaviour. |
+
+### Meta Developer Platform
+
+Meta Developer Dashboard and WhatsApp Manager were used to configure the application, test phone number, WhatsApp Business Account, access token, webhook callback URL, and message subscriptions.
+
+All WhatsApp messaging operations use Meta's official WhatsApp Cloud API. No unofficial WhatsApp automation libraries or third-party WhatsApp web clients are used.
